@@ -979,7 +979,7 @@ const TRANSLATIONS: Dictionary = {
 		"ar": "اسحب أو المس لدفع الصندوق إلى المنصة"
 	},
 	"TOAST_FIRST_DEADLOCK": {
-		"en": "Corner trap! Rewind Push anytime — no penalty",
+		"en": "Crate trapped! Rewind Push anytime — no penalty",
 		"fr": "Caisse bloquée ! Annulez à tout moment",
 		"ar": "صندوق عالق! تراجع عن الدفعة في أي وقت"
 	},

@@ -33,6 +33,7 @@ var walls: Dictionary = {}   # Dictionary[Vector2i, bool]
 var goals: Dictionary = {}   # Dictionary[Vector2i, bool]
 var crates: Dictionary = {}  # Dictionary[Vector2i, bool]
 var interior_floor: Dictionary = {} # Dictionary[Vector2i, bool] - Reachable playable floor
+var dead_squares: Dictionary = {}   # Dictionary[Vector2i, bool] - Statically unsolvable floor squares (0% false positive)
 
 var moves_count: int = 0
 var pushes_count: int = 0
@@ -59,6 +60,7 @@ func clear() -> void:
 	goals.clear()
 	crates.clear()
 	interior_floor.clear()
+	dead_squares.clear()
 	moves_count = 0
 	pushes_count = 0
 	last_move_pushed_crate = false
@@ -143,6 +145,7 @@ func load_from_text(level_text: String) -> bool:
 	last_move_pushed_crate = false
 
 	_compute_interior_floor()
+	_compute_dead_squares()
 
 	return true
 
@@ -173,6 +176,52 @@ func _compute_interior_floor() -> void:
 			if is_in_bounds(nxt) and not is_wall(nxt) and not interior_floor.has(nxt):
 				interior_floor[nxt] = true
 				queue.append(nxt)
+
+
+## Precomputes statically dead non-goal floor tiles via backward pull reachability from all goals.
+## Guarantees 0% false positives: if a single lone crate on an empty board can never be pushed
+## onto any goal from tile P, P is unconditionally a dead square (covers corners, flat walls, alcoves).
+func _compute_dead_squares() -> void:
+	dead_squares.clear()
+	if goals.is_empty():
+		return
+
+	var pull_reachable: Dictionary = {}
+	var queue: Array[Vector2i] = []
+	for g in goals.keys():
+		if is_in_bounds(g) and not is_wall(g):
+			pull_reachable[g] = true
+			queue.append(g)
+
+	var head: int = 0
+	while head < queue.size():
+		var cur: Vector2i = queue[head]
+		head += 1
+		for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var prev_crate: Vector2i = cur + dir
+			var pull_space: Vector2i = prev_crate + dir
+			if not _is_static_walkable(prev_crate) or not _is_static_walkable(pull_space):
+				continue
+			if not pull_reachable.has(prev_crate):
+				pull_reachable[prev_crate] = true
+				queue.append(prev_crate)
+
+	for pos in interior_floor.keys():
+		if not walls.has(pos) and not goals.has(pos) and not pull_reachable.has(pos):
+			dead_squares[pos] = true
+
+
+func _is_static_walkable(pos: Vector2i) -> bool:
+	return is_in_bounds(pos) and not is_wall(pos) and (interior_floor.is_empty() or is_interior_floor(pos))
+
+
+func _is_blocked_boundary(pos: Vector2i) -> bool:
+	return not is_in_bounds(pos) or is_wall(pos) or is_exterior_void(pos)
+
+
+## Returns true if tile pos is statically unreachable from any goal (corner, dead wall line, alcove).
+func is_dead_square(pos: Vector2i) -> bool:
+	return dead_squares.has(pos)
 
 
 const LevelData: GDScript = preload("res://scripts/level_data.gd")
@@ -510,24 +559,36 @@ func to_text() -> String:
 	return "\n".join(result_lines)
 
 
-## Returns an array of coordinates for all crates currently trapped in provable deadlocks (corners, 2x2 solid clusters).
+## Returns an array of coordinates for all crates currently trapped in provable deadlocks:
+## static dead squares (corners/flat walls/alcoves), 2x2 solid clusters, and wall-pinned frozen pairs.
 func get_deadlocked_crates() -> Array[Vector2i]:
 	var deadlocked: Array[Vector2i] = []
 	for c in crates.keys():
 		if is_goal(c):
 			continue
 
-		# 1. Corner Deadlock Check (perpendicular impassable boundaries)
-		var wall_u: bool = not is_in_bounds(c + Vector2i.UP) or is_wall(c + Vector2i.UP) or is_exterior_void(c + Vector2i.UP)
-		var wall_d: bool = not is_in_bounds(c + Vector2i.DOWN) or is_wall(c + Vector2i.DOWN) or is_exterior_void(c + Vector2i.DOWN)
-		var wall_l: bool = not is_in_bounds(c + Vector2i.LEFT) or is_wall(c + Vector2i.LEFT) or is_exterior_void(c + Vector2i.LEFT)
-		var wall_r: bool = not is_in_bounds(c + Vector2i.RIGHT) or is_wall(c + Vector2i.RIGHT) or is_exterior_void(c + Vector2i.RIGHT)
+		# 0. Precomputed Static Dead-Square Check (corners, unbroken flat wall runs, dead alcoves)
+		if dead_squares.has(c):
+			deadlocked.append(c)
+			continue
+
+		# 1. Corner Deadlock Check (perpendicular impassable boundaries; handles goal-less test fixtures too)
+		var wall_u: bool = _is_blocked_boundary(c + Vector2i.UP)
+		var wall_d: bool = _is_blocked_boundary(c + Vector2i.DOWN)
+		var wall_l: bool = _is_blocked_boundary(c + Vector2i.LEFT)
+		var wall_r: bool = _is_blocked_boundary(c + Vector2i.RIGHT)
 		if (wall_u and wall_l) or (wall_u and wall_r) or (wall_d and wall_l) or (wall_d and wall_r):
 			if not deadlocked.has(c):
 				deadlocked.append(c)
 			continue
 
-		# 2. 2x2 Solid Block Deadlock Check
+		# 2. 2-Crate Orthogonal Wall-Freeze Pair Check
+		if _is_frozen_wall_pair(c, wall_u or wall_d, wall_l or wall_r):
+			if not deadlocked.has(c):
+				deadlocked.append(c)
+			continue
+
+		# 3. 2x2 Solid Block Deadlock Check
 		var offsets: Array[Vector2i] = [
 			Vector2i(0, 0), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(-1, -1)
 		]
@@ -537,8 +598,7 @@ func get_deadlocked_crates() -> Array[Vector2i]:
 			var all_solid: bool = true
 			var has_non_goal: bool = false
 			for cell in cells:
-				var is_b: bool = not is_in_bounds(cell) or is_wall(cell) or is_exterior_void(cell)
-				if is_b:
+				if _is_blocked_boundary(cell):
 					continue
 				if has_crate(cell):
 					if not is_goal(cell):
@@ -554,7 +614,21 @@ func get_deadlocked_crates() -> Array[Vector2i]:
 	return deadlocked
 
 
-## Returns true if any crate is trapped in an unresolvable corner deadlock or 2x2 block.
+func _is_frozen_wall_pair(c: Vector2i, vert_blocked: bool, horiz_blocked: bool) -> bool:
+	if vert_blocked:
+		for hdir in [Vector2i.LEFT, Vector2i.RIGHT]:
+			var adj: Vector2i = c + hdir
+			if has_crate(adj) and (_is_blocked_boundary(adj + Vector2i.UP) or _is_blocked_boundary(adj + Vector2i.DOWN)):
+				return true
+	if horiz_blocked:
+		for vdir in [Vector2i.UP, Vector2i.DOWN]:
+			var adj: Vector2i = c + vdir
+			if has_crate(adj) and (_is_blocked_boundary(adj + Vector2i.LEFT) or _is_blocked_boundary(adj + Vector2i.RIGHT)):
+				return true
+	return false
+
+
+## Returns true if any crate is trapped in an unresolvable deadlock.
 func has_deadlock() -> bool:
 	return not get_deadlocked_crates().is_empty()
 
@@ -572,6 +646,7 @@ func clone() -> RefCounted:
 	copy.pushes_count = pushes_count
 	copy.last_move_pushed_crate = last_move_pushed_crate
 	copy.interior_floor = interior_floor.duplicate()
+	copy.dead_squares = dead_squares.duplicate()
 	copy._initial_player_pos = _initial_player_pos
 	copy._initial_crates = _initial_crates.duplicate()
 	copy._raw_level_text = _raw_level_text

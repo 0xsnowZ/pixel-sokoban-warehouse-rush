@@ -23,6 +23,7 @@ func _init() -> void:
 	run_suite("Walk Pathfinding Around Crates", test_walk_pathfinding)
 	run_suite("Next Meaningful Push Plan Tracing", test_next_push_plan)
 	run_suite("Exterior Void Boundary Blocking in BFS Solver", test_solver_blocks_exterior_void)
+	run_suite("Push-Space A* Multi-Crate & Off-Path Hint Recovery", test_push_space_astar_and_recovery)
 
 	print("\n==================================================")
 	print("Test Suites: %d passed, %d failed" % [_passed_suites, _failed_suites])
@@ -166,3 +167,28 @@ func test_solver_blocks_exterior_void() -> void:
 	var g2 = GridLogicScript.new(unsolvable_void)
 	# Corner (4, 2) against right+bottom wall if pushed down: still let's verify void top-left (0,0) isn't reachable
 	assert_true(SokobanSolverScript.find_player_walk_path(g2.player_pos, Vector2i(0, 0), g2).is_empty(), "Cannot walk into exterior void")
+
+
+func test_push_space_astar_and_recovery() -> void:
+	# 1. Verify Push-Space A* solves 5-crate (L24) and 6-crate (L68) campaign levels directly
+	for lvl in [24, 50, 68]:
+		var g = GridLogicScript.new()
+		assert_true(g.load_from_file("res://levels/level_%02d.sok" % lvl), "Loaded Level %02d" % lvl)
+		var res: SokobanSolver.SolverResult = SokobanSolverScript.solve(g, 80000)
+		assert_true(res.is_solvable, "Push-Space A* solves Level %02d (%d crates) cleanly" % [lvl, g.get_crate_count()])
+		var sim = g.clone()
+		sim.execute_moves(res.solution_str)
+		assert_true(sim.is_won(), "Push-Space A* solution wins Level %02d" % lvl)
+
+	# 2. Verify Weighted Canonical A* live hint recovers from real solvable off-path crate pushes on 5-crate L50 and 6-crate L68
+	var g50 = GridLogicScript.new()
+	assert_true(g50.load_from_file("res://levels/level_50.sok"), "Loaded Level 50")
+	g50.execute_moves("urddrdlrrruull")
+	var plan50: Dictionary = SokobanSolverScript.get_next_push_plan(g50, 49, "res://levels/level_50.sok", 12)
+	assert_false(String(plan50.get("first_char", "")).is_empty(), "Weighted Canonical A* recovers valid hint plan after off-path push on 5-crate Level 50")
+
+	var g68 = GridLogicScript.new()
+	assert_true(g68.load_from_file("res://levels/level_68.sok"), "Loaded Level 68")
+	g68.execute_moves("luururrrrddd")
+	var plan68: Dictionary = SokobanSolverScript.get_next_push_plan(g68, 67, "res://levels/level_68.sok", 12)
+	assert_false(String(plan68.get("first_char", "")).is_empty(), "Weighted Canonical A* recovers valid hint plan after off-path push on 6-crate Level 68")

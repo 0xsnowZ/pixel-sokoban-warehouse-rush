@@ -29,6 +29,7 @@ func _init() -> void:
 	run_suite("Breakout Hit Engine: Star Vaults, Daily Challenge & Level Skip", test_breakout_hit_engine)
 	run_suite("Phase 2 Onboarding & Deadlock Coaching Flags", test_phase2_coaching_flags)
 	run_suite("Regression Guards: Multi-Day Streak, Bounds & Undo Push", test_regression_guards)
+	run_suite("L75-DNA Campaign Difficulty Escalation", test_campaign_difficulty_escalation)
 
 	_cleanup_test_file()
 
@@ -504,3 +505,25 @@ func test_regression_guards() -> void:
 
 	mgr.free()
 	_cleanup_test_file()
+
+
+func test_campaign_difficulty_escalation() -> void:
+	var mgr = SaveManagerScript.new()
+	assert_equal(mgr.OPTIMAL_MOVES.size(), 75, "Campaign defines optimal moves for all 75 levels")
+	assert_equal(mgr.get_optimal_moves(0), 9, "Level 1 optimal moves preserved at 9")
+	assert_equal(mgr.get_optimal_moves(74), 170, "Level 75 grand finale optimal moves preserved at 170")
+
+	var ch_sums: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var ch_counts: Array[int] = [0, 0, 0, 0]
+	for i in range(75):
+		var cidx: int = mgr.get_chapter_index(i)
+		ch_sums[cidx] += float(mgr.get_optimal_moves(i))
+		ch_counts[cidx] += 1
+	var avg0: float = ch_sums[0] / float(ch_counts[0])
+	var avg1: float = ch_sums[1] / float(ch_counts[1])
+	var avg2: float = ch_sums[2] / float(ch_counts[2])
+	var avg3: float = ch_sums[3] / float(ch_counts[3])
+	assert_true(avg1 > avg0, "Chapter 1 avg optimal moves (%.1f) exceeds Chapter 0 (%.1f)" % [avg1, avg0])
+	assert_true(avg2 > avg1, "Chapter 2 avg optimal moves (%.1f) exceeds Chapter 1 (%.1f)" % [avg2, avg1])
+	assert_true(avg3 > avg2, "Chapter 3 avg optimal moves (%.1f) exceeds Chapter 2 (%.1f)" % [avg3, avg2])
+	mgr.free()

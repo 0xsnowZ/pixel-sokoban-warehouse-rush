@@ -232,7 +232,7 @@ static func get_next_push_plan(grid: GridLogic, level_index: int, level_path: St
 					plan["deadlock"] = true
 				break
 			if custom_solution.is_empty():
-				var res: SolverResult = solve(sim, 15000)
+				var res: SolverResult = solve(sim, 12000, 1.45, true)
 				if res.is_solvable and not res.solution_str.is_empty():
 					custom_solution = res.solution_str
 					custom_idx = 0
@@ -363,6 +363,60 @@ static func is_2x2_deadlock(pos: Vector2i, grid_or_walls: Variant, moving_from_o
 	return false
 
 
+## Checks if pushing a crate into pos creates a provable 2-crate orthogonal wall-freeze deadlock.
+static func is_frozen_wall_pair(pos: Vector2i, grid_or_walls: Variant, goals: Dictionary = {}, cr_map: Dictionary = {}, moving_from: Vector2i = Vector2i(-999, -999), w: int = 0, h: int = 0) -> bool:
+	if goals.has(pos):
+		return false
+	var vu: bool = is_blocked_tile(pos + Vector2i.UP, grid_or_walls, w, h)
+	var vd: bool = is_blocked_tile(pos + Vector2i.DOWN, grid_or_walls, w, h)
+	var hl: bool = is_blocked_tile(pos + Vector2i.LEFT, grid_or_walls, w, h)
+	var hr: bool = is_blocked_tile(pos + Vector2i.RIGHT, grid_or_walls, w, h)
+	if vu or vd:
+		for hdir in [Vector2i.LEFT, Vector2i.RIGHT]:
+			var adj: Vector2i = pos + hdir
+			if adj != moving_from and cr_map.has(adj):
+				if is_blocked_tile(adj + Vector2i.UP, grid_or_walls, w, h) or is_blocked_tile(adj + Vector2i.DOWN, grid_or_walls, w, h):
+					return true
+	if hl or hr:
+		for vdir in [Vector2i.UP, Vector2i.DOWN]:
+			var adj: Vector2i = pos + vdir
+			if adj != moving_from and cr_map.has(adj):
+				if is_blocked_tile(adj + Vector2i.LEFT, grid_or_walls, w, h) or is_blocked_tile(adj + Vector2i.RIGHT, grid_or_walls, w, h):
+					return true
+	return false
+
+
+## Precomputes statically dead squares unreachable by backward pulling from any goal.
+static func compute_dead_squares(blocked_tiles: Dictionary, goals: Dictionary, w: int, h: int) -> Dictionary:
+	var dead_squares: Dictionary = {}
+	if goals.is_empty():
+		return dead_squares
+	var reach: Dictionary = {}
+	var q: Array[Vector2i] = []
+	for g in goals.keys():
+		if not is_blocked_tile(g, blocked_tiles, w, h):
+			reach[g] = true
+			q.append(g)
+	var head: int = 0
+	while head < q.size():
+		var cur: Vector2i = q[head]
+		head += 1
+		for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var prev_c: Vector2i = cur + d
+			var pull_p: Vector2i = prev_c + d
+			if is_blocked_tile(prev_c, blocked_tiles, w, h) or is_blocked_tile(pull_p, blocked_tiles, w, h):
+				continue
+			if not reach.has(prev_c):
+				reach[prev_c] = true
+				q.append(prev_c)
+	for yy in range(h):
+		for xx in range(w):
+			var p: Vector2i = Vector2i(xx, yy)
+			if not is_blocked_tile(p, blocked_tiles, w, h) and not goals.has(p) and not reach.has(p):
+				dead_squares[p] = true
+	return dead_squares
+
+
 ## Encodes a list of crate positions into an order-independent canonical string key.
 static func encode_crates(crates: Array[Vector2i]) -> String:
 	var sorted_crates: Array[Vector2i] = crates.duplicate()
@@ -381,8 +435,24 @@ static func encode_state(player_pos: Vector2i, crates: Array[Vector2i]) -> Strin
 	return "%d,%d|%s" % [player_pos.x, player_pos.y, encode_crates(crates)]
 
 
-## Solves a Sokoban level using optimized Breadth-First Search (BFS) to guarantee the shortest move sequence.
-static func solve(level_text_or_grid: Variant, max_states: int = 50000) -> SolverResult:
+static func _compute_manhattan_lb(crates: Array[Vector2i], goal_arr: Array[Vector2i], goals: Dictionary) -> int:
+	var h_val: int = 0
+	for c in crates:
+		if goals.has(c):
+			continue
+		var best_d: int = 999999
+		for g in goal_arr:
+			var md: int = absi(c.x - g.x) + absi(c.y - g.y)
+			if md < best_d:
+				best_d = md
+		h_val += best_d
+	return h_val
+
+
+## Solves a Sokoban level using Macro Push-Space Best-First A*.
+## - Default (heuristic_weight = 1.0, canonical_player = false) preserves exact minimum move optimality.
+## - Weighted canonical mode (e.g. w = 1.45, canonical_player = true) solves deep off-path boards in milliseconds.
+static func solve(level_text_or_grid: Variant, max_states: int = 50000, heuristic_weight: float = 1.0, canonical_player: bool = false) -> SolverResult:
 	var start_time: int = Time.get_ticks_msec()
 	var grid: GridLogic
 
@@ -428,106 +498,205 @@ static func solve(level_text_or_grid: Variant, max_states: int = 50000) -> Solve
 				if not walls.has(tpos) and grid.is_exterior_void(tpos):
 					blocked_tiles[tpos] = true
 
-	var queue: Array[Dictionary] = []
-	var visited: Dictionary = {}
+	var dead_squares: Dictionary = grid.dead_squares if (not grid.dead_squares.is_empty() or goals.is_empty()) else compute_dead_squares(blocked_tiles, goals, w, h)
+	var goal_arr: Array[Vector2i] = []
+	for gk in goals.keys():
+		goal_arr.append(gk)
 
 	var init_crates: Array[Vector2i] = grid.get_crates()
-	visited[encode_state(grid.player_pos, init_crates)] = true
-	queue.append({
-		"p": grid.player_pos,
-		"c": init_crates,
-		"m": "",
-		"push": 0
-	})
+	var init_h: int = _compute_manhattan_lb(init_crates, goal_arr, goals)
+	var init_f: int = int(ceilf(float(init_h) * heuristic_weight))
 
-	var directions: Array[Dictionary] = [
+	var node_p: Array[Vector2i] = [grid.player_pos]
+	var node_c: Array = [init_crates]
+	var node_g: Array[int] = [0]
+	var node_push: Array[int] = [0]
+	var node_parent: Array[int] = [-1]
+	var node_seg: Array[String] = [""]
+	var node_won: Array[bool] = [false]
+
+	var buckets: Dictionary = {} # int f_score -> Array[int]
+	buckets[init_f] = [0]
+	var min_f: int = init_f
+	var max_f_seen: int = init_f
+	var queued_count: int = 1
+
+	var best_g: Dictionary = {}
+	var expanded_zones: Dictionary = {}
+	var dirs: Array[Dictionary] = [
 		{"d": Vector2i.UP, "ch": "u"},
 		{"d": Vector2i.DOWN, "ch": "d"},
 		{"d": Vector2i.LEFT, "ch": "l"},
 		{"d": Vector2i.RIGHT, "ch": "r"}
 	]
 
-	var head: int = 0
-	while head < queue.size():
+	while queued_count > 0:
+		while not buckets.has(min_f) or (buckets[min_f] as Array).is_empty():
+			min_f += 1
+			if min_f > max_f_seen:
+				break
+		if min_f > max_f_seen:
+			break
+
+		var bucket: Array = buckets[min_f]
+		var cur_idx: int = int(bucket.pop_back())
+		if bucket.is_empty():
+			buckets.erase(min_f)
+		queued_count -= 1
+
+		if node_won[cur_idx]:
+			var segs: Array[String] = []
+			var par: int = cur_idx
+			while par > 0:
+				segs.append(node_seg[par])
+				par = node_parent[par]
+			segs.reverse()
+			result.is_solvable = true
+			result.moves = node_g[cur_idx]
+			result.pushes = node_push[cur_idx]
+			result.solution_str = "".join(segs)
+			result.time_ms = float(Time.get_ticks_msec() - start_time)
+			return result
+
 		result.states_explored += 1
 		if result.states_explored >= max_states:
 			result.timed_out = true
 			break
 
-		var cur: Dictionary = queue[head]
-		head += 1
-		if head > 20000:
-			queue = queue.slice(head)
-			head = 0
+		var p: Vector2i = node_p[cur_idx]
+		var cr: Array[Vector2i] = node_c[cur_idx]
+		var g_cost: int = node_g[cur_idx]
+		var push_cost: int = node_push[cur_idx]
 
-		var p: Vector2i = cur["p"]
-		var cr: Array[Vector2i] = cur["c"]
-		var m: String = cur["m"]
-		var push: int = cur["push"]
-
-		# Fast crate lookup map
 		var cr_map: Dictionary = {}
 		for c in cr:
 			cr_map[c] = true
 
-		for d in directions:
-			var dir: Vector2i = d["d"]
-			var ch: String = d["ch"]
-			var np: Vector2i = p + dir
+		# Local empty-floor BFS from player_pos to find all reachable push positions & exact shortest walk lengths
+		var walk_q: Array[Vector2i] = [p]
+		var walk_dist: Dictionary = {p: 0}
+		var walk_parent: Dictionary = {}
+		var walk_dir_ch: Dictionary = {}
+		var w_head: int = 0
+		var norm_p: Vector2i = p
+		var reachable_push_targets: Array[Dictionary] = []
 
-			if is_blocked_tile(np, blocked_tiles, w, h):
+		while w_head < walk_q.size():
+			var wp: Vector2i = walk_q[w_head]
+			w_head += 1
+			if canonical_player:
+				if wp.y < norm_p.y or (wp.y == norm_p.y and wp.x < norm_p.x):
+					norm_p = wp
+			var wd: int = walk_dist[wp]
+			for d in dirs:
+				var dir: Vector2i = d["d"]
+				var ch: String = d["ch"]
+				var np: Vector2i = wp + dir
+				if is_blocked_tile(np, blocked_tiles, w, h):
+					continue
+				if cr_map.has(np):
+					var nnp: Vector2i = np + dir
+					if is_blocked_tile(nnp, blocked_tiles, w, h) or cr_map.has(nnp):
+						continue
+					if dead_squares.has(nnp) or is_corner_deadlock(nnp, blocked_tiles, goals, w, h):
+						continue
+					if is_2x2_deadlock(nnp, blocked_tiles, goals, cr_map, np, w, h):
+						continue
+					if is_frozen_wall_pair(nnp, blocked_tiles, goals, cr_map, np, w, h):
+						continue
+					reachable_push_targets.append({
+						"from_p": wp,
+						"crate": np,
+						"dest": nnp,
+						"ch": ch,
+						"wdist": wd
+					})
+				elif not walk_dist.has(np):
+					walk_dist[np] = wd + 1
+					walk_parent[np] = wp
+					walk_dir_ch[np] = ch
+					walk_q.append(np)
+
+		if canonical_player:
+			var zone_enc: String = encode_state(norm_p, cr)
+			if expanded_zones.get(zone_enc, 9999999) <= g_cost:
 				continue
+			expanded_zones[zone_enc] = g_cost
+		else:
+			var exact_enc: String = encode_state(p, cr)
+			if cur_idx > 0 and best_g.get(exact_enc, 9999999) < g_cost:
+				continue
+			best_g[exact_enc] = g_cost
 
-			var is_push: bool = cr_map.has(np)
-			if is_push:
-				var nnp: Vector2i = np + dir
-				if is_blocked_tile(nnp, blocked_tiles, w, h) or cr_map.has(nnp):
+		for pt in reachable_push_targets:
+			var crate_pos: Vector2i = pt["crate"]
+			var nnp: Vector2i = pt["dest"]
+			var from_p: Vector2i = pt["from_p"]
+			var push_ch: String = pt["ch"]
+			var new_g: int = g_cost + int(pt["wdist"]) + 1
+			var new_push: int = push_cost + 1
+
+			var ncr: Array[Vector2i] = cr.duplicate()
+			var idx: int = ncr.find(crate_pos)
+			ncr[idx] = nnp
+
+			var won: bool = true
+			for c in ncr:
+				if not goals.has(c):
+					won = false
+					break
+
+			var walk_rev: PackedStringArray = []
+			var trace_p: Vector2i = from_p
+			while trace_p != p:
+				walk_rev.append(walk_dir_ch[trace_p])
+				trace_p = walk_parent[trace_p]
+			walk_rev.reverse()
+			var edge_seg: String = "".join(walk_rev) + push_ch
+
+			if won and (canonical_player or heuristic_weight > 1.01):
+				var segs: Array[String] = [edge_seg]
+				var par: int = cur_idx
+				while par > 0:
+					segs.append(node_seg[par])
+					par = node_parent[par]
+				segs.reverse()
+				result.is_solvable = true
+				result.moves = new_g
+				result.pushes = new_push
+				result.solution_str = "".join(segs)
+				result.time_ms = float(Time.get_ticks_msec() - start_time)
+				return result
+
+			if not won:
+				var next_enc: String = encode_state(crate_pos, ncr)
+				if best_g.get(next_enc, 9999999) <= new_g:
 					continue
-				if is_corner_deadlock(nnp, blocked_tiles, goals, w, h):
-					continue
-				if is_2x2_deadlock(nnp, blocked_tiles, goals, cr_map, np, w, h):
-					continue
+				best_g[next_enc] = new_g
 
-				var ncr: Array[Vector2i] = cr.duplicate()
-				var idx: int = ncr.find(np)
-				ncr[idx] = nnp
+			var h_rem: int = 0 if won else _compute_manhattan_lb(ncr, goal_arr, goals)
+			var f_val: int = new_g + (0 if won else int(ceilf(float(h_rem) * heuristic_weight)))
+			if f_val < min_f:
+				min_f = f_val
+			if f_val > max_f_seen:
+				max_f_seen = f_val
 
-				# Check win condition
-				var won: bool = true
-				for c in ncr:
-					if not goals.has(c):
-						won = false
-						break
-				if won:
-					result.is_solvable = true
-					result.moves = m.length() + 1
-					result.pushes = push + 1
-					result.solution_str = m + ch
-					result.time_ms = float(Time.get_ticks_msec() - start_time)
-					return result
+			var new_idx: int = node_p.size()
+			node_p.append(crate_pos)
+			node_c.append(ncr)
+			node_g.append(new_g)
+			node_push.append(new_push)
+			node_parent.append(cur_idx)
+			node_seg.append(edge_seg)
+			node_won.append(won)
 
-				var enc: String = encode_state(np, ncr)
-				if not visited.has(enc):
-					visited[enc] = true
-					queue.append({
-						"p": np,
-						"c": ncr,
-						"m": m + ch,
-						"push": push + 1
-					})
-			else:
-				var enc: String = encode_state(np, cr)
-				if not visited.has(enc):
-					visited[enc] = true
-					queue.append({
-						"p": np,
-						"c": cr,
-						"m": m + ch,
-						"push": push
-					})
+			if not buckets.has(f_val):
+				buckets[f_val] = []
+			(buckets[f_val] as Array).append(new_idx)
+			queued_count += 1
 
 	result.is_solvable = false
 	if not result.timed_out:
-		result.is_deadlock = true # Queue exhausted without finding any winning path
+		result.is_deadlock = true
 	result.time_ms = float(Time.get_ticks_msec() - start_time)
 	return result

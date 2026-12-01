@@ -1091,7 +1091,7 @@ func _refresh_deadlock_radar(is_push: bool = false) -> void:
 				save_mgr.has_seen_deadlock_tip = true
 				if save_mgr.has_method("save_data"):
 					save_mgr.save_data()
-				var tip_msg: String = loc_mgr.tr_text("TOAST_FIRST_DEADLOCK") if loc_mgr else "Corner trap! Rewind Push anytime — no penalty"
+				var tip_msg: String = loc_mgr.tr_text("TOAST_FIRST_DEADLOCK") if loc_mgr else "Crate trapped! Rewind Push anytime — no penalty"
 				_show_hint_toast(tip_msg, Color(1.0, 0.55, 0.35))
 	else:
 		deadlock_pulse_timer = 0.0
@@ -2240,8 +2240,8 @@ func _on_hint_pressed() -> void:
 		if grid.has_deadlock():
 			is_confirmed_deadlock = true
 		else:
-			# 3. High-speed solver search for custom player paths
-			var result: SokobanSolver.SolverResult = SokobanSolverScript.solve(grid, 15000)
+			# 3. High-speed Canonical Weighted Push-Space A* recovery for custom player paths
+			var result: SokobanSolver.SolverResult = SokobanSolverScript.solve(grid, 12000, 1.45, true)
 			if result.is_solvable and not result.solution_str.is_empty():
 				move_char = result.solution_str.substr(0, 1)
 				var trace_grid: GridLogic = grid.clone()

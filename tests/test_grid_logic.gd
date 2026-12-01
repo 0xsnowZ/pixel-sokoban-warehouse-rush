@@ -22,6 +22,7 @@ func _init() -> void:
 	run_suite("Sokoban Symbols Parsing & to_text Export", test_sokoban_symbols_parsing)
 	run_suite("Undo Mechanics & History Stack", test_undo_mechanics)
 	run_suite("Undo Last Push Rewind", test_undo_last_push_rewind)
+	run_suite("Dead-Squares & Wall-Freeze Deadlock Radar", test_dead_squares_and_freeze_pairs)
 
 	print("\n==================================================")
 	print("Test Suites: %d passed, %d failed" % [_passed_suites, _failed_suites])
@@ -433,3 +434,37 @@ func test_undo_last_push_rewind() -> void:
 	assert_equal(grid.get_player_pos(), Vector2i(2, 1), "Player restored to (2, 1)")
 	assert_equal(grid.pushes_count, 0, "Push count restored to 0")
 	assert_false(grid.can_undo_push(), "No push left in history after rewinding both pushes")
+
+
+func test_dead_squares_and_freeze_pairs() -> void:
+	# 1. Flat unbroken top wall trap (no goals along row 1): must flag (3,1) as static dead square
+	var wall_line_lvl: String = """
+#######
+#     #
+#  $  #
+#  @ .#
+#######
+"""
+	var grid = GridLogicScript.new(wall_line_lvl)
+	assert_false(grid.has_deadlock(), "No deadlock initially at center")
+	assert_true(grid.is_dead_square(Vector2i(3, 1)), "Top unbroken wall cell (3, 1) identified as static dead square")
+	assert_false(grid.is_dead_square(Vector2i(3, 3)), "Bottom row cell (3, 3) sharing goal row is pull-reachable (0 false positive)")
+	grid.move(Vector2i.UP)
+	assert_true(grid.has_deadlock(), "Pushing crate flat against unbroken top wall triggers immediate deadlock detection")
+
+	# 2. 2-crate orthogonal wall-freeze pair against open wall (goals exist further left/right along row 1, but crates mutually lock each other)
+	var freeze_lvl: String = """
+########
+#. $$ .#
+#  @   #
+########
+"""
+	var freeze_grid = GridLogicScript.new(freeze_lvl)
+	var dead_crates: Array[Vector2i] = freeze_grid.get_deadlocked_crates()
+	assert_equal(dead_crates.size(), 2, "Both mutually wall-frozen adjacent crates are flagged")
+	assert_true(freeze_grid.has_deadlock(), "Wall-pinned adjacent pair is detected as immediate freeze deadlock")
+
+	# 3. Verify Level 75 initial state has 0 false-positive deadlocks
+	var g75 = GridLogicScript.new()
+	assert_true(g75.load_from_file("res://levels/level_75.sok"), "Loaded Level 75")
+	assert_false(g75.has_deadlock(), "Level 75 initial state reports zero false-positive deadlocks")
