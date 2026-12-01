@@ -40,6 +40,7 @@ func _init() -> void:
 	test_phase1_ux_enhancements()
 	test_phase2_visual_and_coaching_enhancements()
 	test_daily_shift_and_post_win_regression_guards()
+	test_bottom_bar_centered_icons()
 
 	print("\n" + "=".repeat(54))
 	print("Game Scene Results: %d passed, %d failed" % [passes, fails])
@@ -1169,6 +1170,63 @@ func test_daily_shift_and_post_win_regression_guards() -> void:
 
 	if FileAccess.file_exists("user://test_game_daily_guard.json"):
 		DirAccess.remove_absolute("user://test_game_daily_guard.json")
+	game.queue_free()
+	loc.queue_free()
+	save_mgr.queue_free()
+
+
+func test_bottom_bar_centered_icons() -> void:
+	print("--- Running Suite: Bottom Bar Centered Icon + Label Layout ---")
+	var loc: Node = LocalizationManagerScript.new()
+	var save_mgr: Node = SaveManagerScript.new()
+	var game: Control = create_test_game(loc, save_mgr)
+
+	var expected: Array = [
+		[game.undo_button, game.icon_undo, "Undo"],
+		[game.hint_button, game.icon_hint, "Hint ("],
+		[game.restart_button, game.icon_restart, "Restart"],
+	]
+
+	for entry in expected:
+		var btn: Button = entry[0]
+		var tex: Texture2D = entry[1]
+		var exp_text: String = entry[2]
+		assert_true(btn != null, "Bottom button exists for " + exp_text)
+		assert_eq(btn.icon, null, btn.name + " native icon cleared so CenterBox centers icon+label")
+		assert_true(exp_text in btn.text or btn.text == exp_text, btn.name + " preserves authoritative text for tests & localization")
+		var cbox: HBoxContainer = btn.find_child("CenterBox", false, false) as HBoxContainer
+		assert_true(cbox != null, btn.name + " has CenterBox child")
+		assert_eq(cbox.alignment, BoxContainer.ALIGNMENT_CENTER, btn.name + " CenterBox uses ALIGNMENT_CENTER")
+		assert_eq(cbox.mouse_filter, Control.MOUSE_FILTER_IGNORE, btn.name + " CenterBox ignores mouse so Button handles taps")
+		assert_eq(cbox.anchor_right, 1.0, btn.name + " CenterBox fills button width")
+		assert_eq(cbox.anchor_bottom, 1.0, btn.name + " CenterBox fills button height")
+		assert_eq(cbox.get_theme_constant("separation"), 8, btn.name + " CenterBox uses 8px icon-label gap")
+		var icon_rect: TextureRect = cbox.find_child("Icon", false, false) as TextureRect
+		var lbl: Label = cbox.find_child("Label", false, false) as Label
+		assert_true(icon_rect != null and icon_rect.texture == tex, btn.name + " CenterBox Icon displays expected texture")
+		assert_eq(icon_rect.custom_minimum_size, Vector2(22, 22), btn.name + " Icon uses 22x22 sizing")
+		assert_true(lbl != null and lbl.text == btn.text, btn.name + " CenterBox Label mirrors btn.text")
+		assert_eq(cbox.get_child(0), icon_rect, btn.name + " Icon precedes Label in CenterBox")
+		assert_eq(cbox.get_child(1), lbl, btn.name + " Label follows Icon in CenterBox")
+		assert_true(lbl.get_minimum_size().x > 20.0, btn.name + " Label computes non-zero text width for centering")
+
+	# Verify disabled vs enabled icon & label modulation tracking
+	var undo_icon: TextureRect = game.undo_button.find_child("Icon", true, false) as TextureRect
+	assert_true(undo_icon.modulate.a < 0.9, "Undo Icon dims while Undo is disabled at move 0")
+	game.try_move(Vector2i(1, 0))
+	assert_false(game.undo_button.disabled, "Undo becomes enabled after move")
+	assert_eq(undo_icon.modulate, Color.WHITE, "Undo Icon restores full brightness when enabled")
+
+	# Verify localization sync into CenterBox Labels across FR & AR
+	loc.set_language("fr")
+	game._update_ui()
+	assert_eq((game.restart_button.find_child("Label", true, false) as Label).text, "Recommencer", "Restart CenterBox Label syncs FR translation")
+	assert_eq((game.undo_button.find_child("Label", true, false) as Label).text, "Annuler", "Undo CenterBox Label syncs FR translation")
+
+	loc.set_language("ar")
+	game._update_ui()
+	assert_true("تلميح" in (game.hint_button.find_child("Label", true, false) as Label).text, "Hint CenterBox Label syncs AR translation")
+
 	game.queue_free()
 	loc.queue_free()
 	save_mgr.queue_free()

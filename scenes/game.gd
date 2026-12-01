@@ -428,21 +428,11 @@ func _initialize_nodes() -> void:
 		dpad_right.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	if undo_button != null:
-		undo_button.icon = icon_undo
-		undo_button.expand_icon = true
-		undo_button.add_theme_constant_override("icon_max_width", 22)
-		undo_button.add_theme_constant_override("h_separation", 8)
-		undo_button.add_theme_color_override("icon_disabled_color", Color(0.55, 0.65, 0.78, 0.50))
+		_setup_centered_icon_button(undo_button, icon_undo, 22, 8, Color(0.55, 0.65, 0.78, 0.50))
 	if restart_button != null:
-		restart_button.icon = icon_restart
-		restart_button.expand_icon = true
-		restart_button.add_theme_constant_override("icon_max_width", 22)
-		restart_button.add_theme_constant_override("h_separation", 8)
+		_setup_centered_icon_button(restart_button, icon_restart, 22, 8, Color(0.55, 0.55, 0.62, 0.50))
 	if hint_button != null:
-		hint_button.icon = icon_hint
-		hint_button.expand_icon = true
-		hint_button.add_theme_constant_override("icon_max_width", 22)
-		hint_button.add_theme_constant_override("h_separation", 8)
+		_setup_centered_icon_button(hint_button, icon_hint, 22, 8, Color(0.55, 0.55, 0.62, 0.50))
 
 	if win_menu_button != null:
 		win_menu_button.icon = null
@@ -1003,8 +993,12 @@ func _update_ui(_new_lang: String = "") -> void:
 
 	if undo_button != null:
 		undo_button.disabled = (grid == null or not grid.can_undo())
+		_sync_centered_icon_button(undo_button)
 	if hint_button != null:
 		hint_button.disabled = (grid == null or grid.is_won())
+		_sync_centered_icon_button(hint_button)
+	if restart_button != null:
+		_sync_centered_icon_button(restart_button)
 	if prev_button != null:
 		prev_button.disabled = is_daily_challenge or (current_level_index == 0)
 	var can_advance: bool = (not is_daily_challenge) and (current_level_index < level_paths.size() - 1)
@@ -4375,11 +4369,117 @@ func _draw_terminal_bolt(ci: CanvasItem, pos: Vector2) -> void:
 	ci.draw_line(pos + Vector2(0.0, -1.5), pos + Vector2(0.0, 1.5), Color(0.12, 0.14, 0.18, 0.95), 1.0)
 
 
+func _setup_centered_icon_button(btn: Button, icon_tex: Texture2D, icon_size: int = 22, h_sep: int = 8, icon_dis_color: Color = Color(0.55, 0.55, 0.62, 0.50)) -> void:
+	"""Configures an internal centered HBox (Icon + Label) inside btn while preserving btn.text."""
+	if btn == null:
+		return
+
+	var center_box: HBoxContainer = btn.find_child("CenterBox", false, false) as HBoxContainer
+	if center_box != null and btn.has_meta("_center_colors"):
+		var existing_icon: TextureRect = center_box.find_child("Icon", false, false) as TextureRect
+		if existing_icon != null:
+			existing_icon.texture = icon_tex
+		btn.remove_meta("_center_sync_key")
+		_sync_centered_icon_button(btn)
+		return
+
+	var norm_col: Color = btn.get_theme_color("font_color")
+	var dis_col: Color = btn.get_theme_color("font_disabled_color")
+	var hov_col: Color = btn.get_theme_color("font_hover_color")
+	var prs_col: Color = btn.get_theme_color("font_pressed_color")
+	var shd_col: Color = btn.get_theme_color("font_shadow_color")
+	var shd_y: int = btn.get_theme_constant("shadow_offset_y")
+	var fnt_sz: int = btn.get_theme_font_size("font_size")
+
+	btn.set_meta("_center_colors", {
+		"normal": norm_col,
+		"disabled": dis_col,
+		"hover": hov_col,
+		"pressed": prs_col,
+		"icon_disabled": icon_dis_color,
+	})
+
+	btn.icon = null
+	var clear_col := Color(0.0, 0.0, 0.0, 0.0)
+	for color_name in ["font_color", "font_disabled_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color", "font_shadow_color", "font_outline_color"]:
+		btn.add_theme_color_override(color_name, clear_col)
+
+	center_box = HBoxContainer.new()
+	center_box.name = "CenterBox"
+	center_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center_box.offset_left = 8.0
+	center_box.offset_top = 1.0
+	center_box.offset_right = -8.0
+	center_box.offset_bottom = -2.0
+	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	center_box.add_theme_constant_override("separation", h_sep)
+
+	var icon_rect := TextureRect.new()
+	icon_rect.name = "Icon"
+	icon_rect.custom_minimum_size = Vector2(icon_size, icon_size)
+	icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_rect.texture = icon_tex
+	center_box.add_child(icon_rect)
+
+	var lbl := Label.new()
+	lbl.name = "Label"
+	lbl.text = btn.text
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", fnt_sz)
+	lbl.add_theme_color_override("font_color", norm_col)
+	lbl.add_theme_color_override("font_shadow_color", shd_col)
+	lbl.add_theme_constant_override("shadow_offset_x", 0)
+	lbl.add_theme_constant_override("shadow_offset_y", shd_y)
+	center_box.add_child(lbl)
+
+	btn.add_child(center_box)
+	if not btn.has_meta("_center_signals"):
+		btn.set_meta("_center_signals", true)
+		btn.draw.connect(_sync_centered_icon_button.bind(btn))
+		btn.mouse_entered.connect(_sync_centered_icon_button.bind(btn))
+		btn.mouse_exited.connect(_sync_centered_icon_button.bind(btn))
+		btn.button_down.connect(_sync_centered_icon_button.bind(btn))
+		btn.button_up.connect(_sync_centered_icon_button.bind(btn))
+	_sync_centered_icon_button(btn)
+
+
+func _sync_centered_icon_button(btn: Button) -> void:
+	"""Keeps centered child Icon and Label synced with btn.text and interactive state."""
+	if btn == null or not btn.has_meta("_center_colors"):
+		return
+	var center_box: HBoxContainer = btn.find_child("CenterBox", false, false) as HBoxContainer
+	if center_box == null:
+		return
+	var mode: String = "disabled" if btn.disabled else ("pressed" if btn.button_pressed else ("hover" if btn.is_hovered() else "normal"))
+	var sync_key: Array = [btn.text, mode]
+	if btn.get_meta("_center_sync_key", []) == sync_key:
+		return
+	btn.set_meta("_center_sync_key", sync_key)
+
+	var lbl: Label = center_box.find_child("Label", false, false) as Label
+	if lbl != null:
+		if lbl.text != btn.text:
+			lbl.text = btn.text
+		var colors: Dictionary = btn.get_meta("_center_colors")
+		lbl.add_theme_color_override("font_color", colors.get(mode, colors.get("normal", Color.WHITE)))
+	var icon_rect: TextureRect = center_box.find_child("Icon", false, false) as TextureRect
+	if icon_rect != null:
+		var colors: Dictionary = btn.get_meta("_center_colors")
+		icon_rect.modulate = colors.get("icon_disabled", Color(0.55, 0.55, 0.62, 0.50)) if mode == "disabled" else Color.WHITE
+
+
 func _update_hint_button_text() -> void:
 	if hint_button != null:
 		var hint_str: String = loc_mgr.tr_text("BTN_HINT") if loc_mgr else "Hint"
 		var count: int = save_mgr.get_hints_remaining() if save_mgr else 3
 		hint_button.text = "%s (%d)" % [hint_str, count]
+		_sync_centered_icon_button(hint_button)
 
 
 func _on_hints_changed(_new_count: int) -> void:
@@ -4821,10 +4921,6 @@ func _create_deadlock_pill() -> PanelContainer:
 	var rew_btn: Button = Button.new()
 	rew_btn.name = "RewindPushBtn"
 	rew_btn.text = "Rewind Push"
-	rew_btn.icon = icon_undo
-	rew_btn.expand_icon = true
-	rew_btn.add_theme_constant_override("icon_max_width", 16)
-	rew_btn.add_theme_constant_override("h_separation", 5)
 	rew_btn.custom_minimum_size = Vector2(118, 30)
 	rew_btn.add_theme_font_size_override("font_size", 12)
 	rew_btn.theme_type_variation = &"GameUndoButton"
@@ -4833,6 +4929,7 @@ func _create_deadlock_pill() -> PanelContainer:
 	hbox.add_child(rew_btn)
 
 	add_child(pill)
+	_setup_centered_icon_button(rew_btn, icon_undo, 16, 5, Color(0.55, 0.65, 0.78, 0.50))
 	return pill
 
 
@@ -4858,6 +4955,7 @@ func _update_deadlock_pill() -> void:
 		msg_lbl.text = loc_mgr.tr_text("DEADLOCK_PILL_MSG") if loc_mgr else "Crate trapped!"
 	if rew_btn:
 		rew_btn.text = loc_mgr.tr_text("BTN_UNDO_PUSH") if loc_mgr else "Rewind Push"
+		_sync_centered_icon_button(rew_btn)
 	var bot_h: float = _get_actual_bottom_bar_height()
 	if dpad_overlay != null and dpad_overlay.visible:
 		bot_h += 176.0
