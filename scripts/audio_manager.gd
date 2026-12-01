@@ -127,8 +127,12 @@ func _setup_music_bus() -> void:
 	if _music_lpf == null:
 		_music_lpf = AudioEffectLowPassFilter.new()
 		_music_lpf.cutoff_hz = LPF_MENU_CUTOFF
-		_music_lpf.resonance = 0.5
+		_music_lpf.resonance = 0.15
+		_music_lpf.db = AudioEffectFilter.FILTER_6DB
 		AudioServer.add_bus_effect(bus_idx, _music_lpf)
+	else:
+		_music_lpf.resonance = 0.15
+		_music_lpf.db = AudioEffectFilter.FILTER_6DB
 
 
 func _create_music_player() -> void:
@@ -377,7 +381,7 @@ func set_dock_progress(docked_count: int, total_goals: int, immediate: bool = fa
 	current_dock_progress = clampf(float(current_docked_count) / float(current_total_goals), 0.0, 1.0)
 
 	var target_cutoff: float = get_target_harmonic_cutoff(current_dock_progress)
-	_dock_volume_offset_db = lerpf(-3.5, 0.0, current_dock_progress)
+	_dock_volume_offset_db = lerpf(-0.8, 0.0, current_dock_progress)
 
 	_set_lpf_cutoff(target_cutoff, immediate)
 	_smooth_volume_to(get_effective_music_volume_db(), 0.1 if immediate else 0.45)

@@ -243,6 +243,8 @@ func _ready() -> void:
 
 	if is_inside_tree() and get_tree().root.has_node("AudioManager"):
 		audio_mgr = get_tree().root.get_node("AudioManager")
+		if audio_mgr != null and audio_mgr.has_method("reset_to_menu_music"):
+			audio_mgr.reset_to_menu_music(false)
 
 	if is_inside_tree() and get_tree().root.has_node("LocalizationManager"):
 		loc_mgr = get_tree().root.get_node("LocalizationManager")
