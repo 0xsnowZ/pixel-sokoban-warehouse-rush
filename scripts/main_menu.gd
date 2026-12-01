@@ -1980,60 +1980,9 @@ func _update_menu_state() -> void:
 
 	# Breakout Retention Engine: Daily Shift Hero Card
 	if daily_shift_btn == null:
-		var deck: VBoxContainer = find_child("ActionDeck", true, false) as VBoxContainer
-		if deck != null:
-			daily_shift_btn = Button.new()
-			daily_shift_btn.name = "DailyShiftBtn"
-			daily_shift_btn.custom_minimum_size = Vector2(0, 48)
-			daily_shift_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			daily_shift_btn.add_theme_font_override("font", _get_modern_font(500))
-			daily_shift_btn.add_theme_font_size_override("font_size", 14)
-			var sb_ds := StyleBoxFlat.new()
-			sb_ds.bg_color = Color(0.085, 0.112, 0.132, 0.96)
-			sb_ds.border_color = Color(0.34, 0.78, 0.56, 0.38)
-			sb_ds.set_border_width_all(1)
-			sb_ds.set_corner_radius_all(14)
-			sb_ds.content_margin_left = 16.0
-			sb_ds.content_margin_right = 16.0
-			sb_ds.content_margin_top = 8.0
-			sb_ds.content_margin_bottom = 8.0
-			daily_shift_btn.add_theme_stylebox_override("normal", sb_ds)
-			var sb_ds_hov := sb_ds.duplicate() as StyleBoxFlat
-			sb_ds_hov.bg_color = Color(0.115, 0.150, 0.175, 0.98)
-			sb_ds_hov.border_color = Color(0.42, 0.86, 0.64, 0.65)
-			daily_shift_btn.add_theme_stylebox_override("hover", sb_ds_hov)
-			daily_shift_btn.add_theme_stylebox_override("pressed", sb_ds)
-			daily_shift_btn.add_theme_color_override("font_color", Color(0.88, 0.96, 0.91))
-			daily_shift_btn.add_theme_color_override("font_hover_color", Color(0.95, 0.99, 0.96))
-			daily_shift_btn.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.0))
-			_apply_button_icon(daily_shift_btn, icon_calendar, 22, 8)
-			daily_shift_btn.pressed.connect(_on_daily_shift_pressed)
-			_attach_spring_physics(daily_shift_btn)
-			var dual_deck: Control = deck.find_child("DualDeck", false, false) as Control
-			if dual_deck != null:
-				deck.add_child(daily_shift_btn)
-				deck.move_child(daily_shift_btn, dual_deck.get_index())
-			else:
-				deck.add_child(daily_shift_btn)
-
-	if daily_shift_btn != null and save_mgr != null and save_mgr.has_method("get_daily_challenge_info"):
-		var d_info: Dictionary = save_mgr.get_daily_challenge_info()
-		var streak_count: int = d_info.get("streak", 0)
-		var is_done: bool = d_info.get("is_completed", false)
-		var ds_icon: Texture2D = icon_calendar
-		daily_shift_btn.modulate = Color.WHITE
-		if is_done:
-			ds_icon = icon_check
-			daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_CLEARED", [streak_count]) if loc_mgr else ("DAILY SHIFT: CLEARED ✓ (STREAK: %d)" % streak_count)
-			daily_shift_btn.add_theme_color_override("font_color", Color(0.62, 0.92, 0.72))
-		else:
-			if streak_count > 0:
-				ds_icon = icon_flame
-				daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_STREAK", [streak_count]) if loc_mgr else ("DAILY SHIFT • %d STREAK (+3 HINTS)" % streak_count)
-			else:
-				daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_PLAY") if loc_mgr else "DAILY SHIFT • PLAY (+3 HINTS)"
-			daily_shift_btn.add_theme_color_override("font_color", Color(0.88, 0.96, 0.91))
-		_apply_button_icon(daily_shift_btn, ds_icon, 22, 8)
+		daily_shift_btn = _create_daily_shift_button()
+	if daily_shift_btn != null:
+		_refresh_daily_shift_button()
 
 	# Persistent Clickable Pill when an unlocked Star Vault is waiting to be claimed (e.g. after tapping Later)
 	var unclaimed_main: Array[Dictionary] = save_mgr.get_unclaimed_star_vaults() if (save_mgr != null and save_mgr.has_method("get_unclaimed_star_vaults")) else []
@@ -2078,6 +2027,309 @@ func _update_menu_state() -> void:
 			vault_ready_btn.show()
 	elif vault_ready_btn != null:
 		vault_ready_btn.hide()
+
+
+func _create_daily_shift_button() -> Button:
+	"""Creates a warehouse-themed industrial plaque button for Daily Shift inside ActionDeck."""
+	var deck: VBoxContainer = find_child("ActionDeck", true, false) as VBoxContainer
+	if deck == null:
+		return null
+
+	var btn := Button.new()
+	btn.name = "DailyShiftBtn"
+	btn.custom_minimum_size = Vector2(0, 52)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.icon = null
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var clear_col := Color(0.0, 0.0, 0.0, 0.0)
+	for c_name in ["font_color", "font_hover_color", "font_pressed_color", "font_disabled_color", "font_focus_color", "font_shadow_color"]:
+		btn.add_theme_color_override(c_name, clear_col)
+
+	var margin := MarginContainer.new()
+	margin.name = "DailyShiftMargin"
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_top", 2)
+	margin.add_theme_constant_override("margin_bottom", 4)
+	btn.add_child(margin)
+
+	var row := HBoxContainer.new()
+	row.name = "DailyShiftRow"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 9)
+	margin.add_child(row)
+
+	var icon_rect := TextureRect.new()
+	icon_rect.name = "DailyShiftIcon"
+	icon_rect.custom_minimum_size = Vector2(20, 20)
+	icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_rect.texture = icon_calendar
+	row.add_child(icon_rect)
+
+	var title_lbl := Label.new()
+	title_lbl.name = "DailyShiftTitle"
+	title_lbl.text = "DAILY SHIFT"
+	title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_lbl.add_theme_font_size_override("font_size", 14)
+	title_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	title_lbl.add_theme_constant_override("shadow_offset_x", 0)
+	title_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	row.add_child(title_lbl)
+
+	var streak_wrap := HBoxContainer.new()
+	streak_wrap.name = "DailyShiftStreakWrap"
+	streak_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	streak_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	streak_wrap.add_theme_constant_override("separation", 4)
+	row.add_child(streak_wrap)
+
+	var divider := ColorRect.new()
+	divider.name = "DailyShiftDivider"
+	divider.custom_minimum_size = Vector2(2, 16)
+	divider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	divider.color = Color(1.0, 1.0, 1.0, 0.16)
+	row.add_child(divider)
+
+	var right_tag := HBoxContainer.new()
+	right_tag.name = "DailyShiftTagRow"
+	right_tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_tag.add_theme_constant_override("separation", 5)
+	row.add_child(right_tag)
+
+	var pill_icon := TextureRect.new()
+	pill_icon.name = "DailyShiftPillIcon"
+	pill_icon.custom_minimum_size = Vector2(16, 16)
+	pill_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pill_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pill_icon.texture = icon_hint
+	right_tag.add_child(pill_icon)
+
+	var pill_lbl := Label.new()
+	pill_lbl.name = "DailyShiftPillLabel"
+	pill_lbl.text = "+3 HINTS"
+	pill_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_lbl.add_theme_font_size_override("font_size", 13)
+	pill_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	pill_lbl.add_theme_constant_override("shadow_offset_x", 0)
+	pill_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	right_tag.add_child(pill_lbl)
+
+	# Keep lightweight inline streak counter inside StreakWrap for active streaks before completion.
+	var inline_dot := Label.new()
+	inline_dot.name = "DailyShiftStreakDot"
+	inline_dot.text = "•"
+	inline_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inline_dot.add_theme_font_size_override("font_size", 13)
+	streak_wrap.add_child(inline_dot)
+
+	var inline_streak_lbl := Label.new()
+	inline_streak_lbl.name = "DailyShiftStreakText"
+	inline_streak_lbl.text = "1 STREAK"
+	inline_streak_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inline_streak_lbl.add_theme_font_size_override("font_size", 13)
+	inline_streak_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+	inline_streak_lbl.add_theme_constant_override("shadow_offset_x", 0)
+	inline_streak_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	streak_wrap.add_child(inline_streak_lbl)
+
+	btn.draw.connect(_draw_daily_shift_chrome.bind(btn))
+	btn.pressed.connect(_on_daily_shift_pressed)
+	_attach_spring_physics(btn)
+	var dual_deck: Control = deck.find_child("DualDeck", false, false) as Control
+	if dual_deck != null:
+		deck.add_child(btn)
+		deck.move_child(btn, dual_deck.get_index())
+	else:
+		deck.add_child(btn)
+	return btn
+
+
+func _draw_daily_shift_chrome(btn: Button) -> void:
+	"""Draws industrial hazard caution strip, top catchlight, and machined steel rivets on DailyShiftBtn."""
+	if btn == null or btn.size.x < 40.0 or btn.size.y < 24.0:
+		return
+	var sz: Vector2 = btn.size
+	var is_done: bool = bool(btn.get_meta("ds_is_done", false))
+	var streak_count: int = int(btn.get_meta("ds_streak", 0))
+	var is_rtl: bool = btn.is_layout_rtl()
+
+	# 1. Subtle machined top specular rim inside rounded upper edge
+	btn.draw_line(Vector2(14.0, 1.5), Vector2(sz.x - 14.0, 1.5), Color(1.0, 0.96, 0.86, 0.14), 1.0)
+
+	# 2. Four brushed steel corner rivets (mirrors in-game HUD terminal hardware)
+	var inset_x: float = 8.5
+	var inset_top: float = 8.0
+	var inset_bot: float = sz.y - 10.0
+	for r_pos in [Vector2(inset_x, inset_top), Vector2(sz.x - inset_x, inset_top), Vector2(inset_x, inset_bot), Vector2(sz.x - inset_x, inset_bot)]:
+		btn.draw_circle(r_pos, 2.2, Color(0.03, 0.04, 0.06, 0.85))
+		btn.draw_circle(r_pos, 1.3, Color(0.46, 0.54, 0.62, 0.72))
+
+	# 3. Inlaid Warehouse Hazard / Dock LED indicator strip inside left/right rail
+	var bar_w: float = 5.5
+	var bar_x: float = (sz.x - 18.0 - bar_w) if is_rtl else 18.0
+	var bar_y0: float = 9.0
+	var bar_y1: float = sz.y - 11.0
+	var slot_rect := Rect2(bar_x, bar_y0, bar_w, bar_y1 - bar_y0)
+	btn.draw_rect(slot_rect, Color(0.03, 0.04, 0.05, 0.88))
+
+	if is_done:
+		# Solid glowing docked emerald LED indicator when today's shift is cleared
+		btn.draw_rect(Rect2(bar_x + 1.0, bar_y0 + 1.5, bar_w - 2.0, bar_y1 - bar_y0 - 3.0), Color(0.32, 0.86, 0.54, 0.85))
+	else:
+		# Classic diagonal yellow-amber hazard caution chevrons (matches goal docks & WAREHOUSE RUSH)
+		var stripe_col: Color = Color(0.96, 0.72, 0.16, 0.92) if streak_count > 0 else Color(0.92, 0.76, 0.24, 0.88)
+		var y_cur: float = bar_y0 + 1.0
+		while y_cur < bar_y1 - 3.0:
+			var y_next: float = minf(y_cur + 4.5, bar_y1 - 1.0)
+			var y_top_r: float = maxf(bar_y0 + 1.0, y_cur - 3.0)
+			var y_bot_r: float = minf(bar_y1 - 1.0, y_next - 3.0)
+			if y_bot_r > y_top_r:
+				var poly := PackedVector2Array([
+					Vector2(bar_x + 1.0, y_cur),
+					Vector2(bar_x + bar_w - 1.0, y_top_r),
+					Vector2(bar_x + bar_w - 1.0, y_bot_r),
+					Vector2(bar_x + 1.0, y_next)
+				])
+				btn.draw_colored_polygon(poly, stripe_col)
+			y_cur += 8.5
+
+
+func _make_card_style(bg: Color, border: Color, radius: int, bottom_border: int = 1) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.border_width_left = 1
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = bottom_border
+	sb.set_corner_radius_all(radius)
+	return sb
+
+
+func _refresh_daily_shift_button() -> void:
+	"""Syncs Daily Shift industrial plaque visuals, state accents, and centered row content."""
+	if daily_shift_btn == null:
+		return
+	daily_shift_btn.modulate = Color.WHITE
+	daily_shift_btn.icon = null
+
+	var streak_count: int = 0
+	var is_done: bool = false
+	if save_mgr != null and save_mgr.has_method("get_daily_challenge_info"):
+		var d_info: Dictionary = save_mgr.get_daily_challenge_info()
+		streak_count = int(d_info.get("streak", 0))
+		is_done = bool(d_info.get("is_completed", false))
+
+	daily_shift_btn.set_meta("ds_is_done", is_done)
+	daily_shift_btn.set_meta("ds_streak", streak_count)
+
+	var icon_rect: TextureRect = daily_shift_btn.find_child("DailyShiftIcon", true, false) as TextureRect
+	var title_lbl: Label = daily_shift_btn.find_child("DailyShiftTitle", true, false) as Label
+	var streak_wrap: HBoxContainer = daily_shift_btn.find_child("DailyShiftStreakWrap", true, false) as HBoxContainer
+	var streak_dot: Label = daily_shift_btn.find_child("DailyShiftStreakDot", true, false) as Label
+	var streak_lbl: Label = daily_shift_btn.find_child("DailyShiftStreakText", true, false) as Label
+	var divider: ColorRect = daily_shift_btn.find_child("DailyShiftDivider", true, false) as ColorRect
+	var tag_row: HBoxContainer = daily_shift_btn.find_child("DailyShiftTagRow", true, false) as HBoxContainer
+	var pill_icon: TextureRect = daily_shift_btn.find_child("DailyShiftPillIcon", true, false) as TextureRect
+	var pill_lbl: Label = daily_shift_btn.find_child("DailyShiftPillLabel", true, false) as Label
+
+	var card_bg: Color
+	var card_bg_hov: Color
+	var card_border: Color
+	var card_border_hov: Color
+	var title_col: Color
+	var tag_col: Color
+	var ds_icon: Texture2D = icon_calendar
+	var title_text: String
+	var show_inline_streak: bool = false
+	var show_right_tag: bool = true
+	var pill_text: String = ""
+
+	if is_done:
+		daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_CLEARED", [streak_count]) if loc_mgr else ("DAILY SHIFT: CLEARED (STREAK: %d)" % streak_count)
+		ds_icon = icon_check
+		title_text = loc_mgr.tr_text("DAILY_SHIFT_CLEARED_SHORT") if loc_mgr else "DAILY SHIFT CLEARED"
+		card_bg = Color(0.068, 0.102, 0.108, 0.96)
+		card_bg_hov = Color(0.092, 0.135, 0.142, 0.98)
+		card_border = Color(0.30, 0.74, 0.50, 0.42)
+		card_border_hov = Color(0.40, 0.86, 0.60, 0.65)
+		title_col = Color(0.76, 0.94, 0.84)
+		tag_col = Color(0.98, 0.78, 0.36)
+		if streak_count > 0:
+			if pill_icon != null:
+				pill_icon.texture = icon_flame
+				pill_icon.visible = true
+			pill_text = loc_mgr.tr_text("DAILY_SHIFT_PILL_STREAK", [streak_count]) if loc_mgr else ("%d STREAK" % streak_count)
+		else:
+			show_right_tag = false
+	elif streak_count > 0:
+		daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_STREAK", [streak_count]) if loc_mgr else ("DAILY SHIFT • %d STREAK (+3 HINTS)" % streak_count)
+		ds_icon = icon_flame
+		title_text = loc_mgr.tr_text("DAILY_SHIFT_TITLE") if loc_mgr else "DAILY SHIFT"
+		show_inline_streak = true
+		card_bg = Color(0.138, 0.112, 0.082, 0.97)
+		card_bg_hov = Color(0.180, 0.146, 0.106, 0.99)
+		card_border = Color(0.94, 0.66, 0.24, 0.58)
+		card_border_hov = Color(1.0, 0.78, 0.34, 0.85)
+		title_col = Color(1.0, 0.96, 0.88)
+		tag_col = Color(1.0, 0.86, 0.36)
+		if pill_icon != null:
+			pill_icon.texture = icon_hint
+			pill_icon.visible = true
+		pill_text = loc_mgr.tr_text("DAILY_SHIFT_PILL_REWARD") if loc_mgr else "+3 HINTS"
+	else:
+		daily_shift_btn.text = loc_mgr.tr_text("DAILY_SHIFT_PLAY") if loc_mgr else "DAILY SHIFT • PLAY (+3 HINTS)"
+		ds_icon = icon_calendar
+		title_text = loc_mgr.tr_text("DAILY_SHIFT_TITLE") if loc_mgr else "DAILY SHIFT"
+		card_bg = Color(0.086, 0.136, 0.146, 0.97)
+		card_bg_hov = Color(0.116, 0.180, 0.192, 0.99)
+		card_border = Color(0.32, 0.78, 0.58, 0.52)
+		card_border_hov = Color(0.42, 0.88, 0.66, 0.78)
+		title_col = Color(0.94, 0.98, 0.96)
+		tag_col = Color(1.0, 0.86, 0.36)
+		if pill_icon != null:
+			pill_icon.texture = icon_hint
+			pill_icon.visible = true
+		pill_text = loc_mgr.tr_text("DAILY_SHIFT_PILL_REWARD") if loc_mgr else "+3 HINTS"
+
+	var bottom_lip: int = 2 if is_done else 3
+	daily_shift_btn.add_theme_stylebox_override("normal", _make_card_style(card_bg, card_border, 14, bottom_lip))
+	daily_shift_btn.add_theme_stylebox_override("hover", _make_card_style(card_bg_hov, card_border_hov, 14, bottom_lip))
+	daily_shift_btn.add_theme_stylebox_override("pressed", _make_card_style(card_bg, card_border_hov, 14, 1))
+
+	if icon_rect != null:
+		icon_rect.texture = ds_icon
+	if title_lbl != null:
+		title_lbl.text = title_text
+		title_lbl.add_theme_color_override("font_color", title_col)
+	if streak_wrap != null:
+		streak_wrap.visible = show_inline_streak
+	if streak_dot != null:
+		streak_dot.add_theme_color_override("font_color", Color(0.96, 0.72, 0.32, 0.70))
+	if streak_lbl != null and show_inline_streak:
+		streak_lbl.text = loc_mgr.tr_text("DAILY_SHIFT_PILL_STREAK", [streak_count]) if loc_mgr else ("%d STREAK" % streak_count)
+		streak_lbl.add_theme_color_override("font_color", Color(0.98, 0.76, 0.38))
+	if divider != null:
+		divider.visible = show_right_tag
+		divider.color = Color(card_border.r, card_border.g, card_border.b, 0.45)
+	if tag_row != null:
+		tag_row.visible = show_right_tag
+	if pill_lbl != null and show_right_tag:
+		pill_lbl.text = pill_text
+		pill_lbl.add_theme_color_override("font_color", tag_col)
+	daily_shift_btn.queue_redraw()
 
 
 func _on_language_pressed() -> void:

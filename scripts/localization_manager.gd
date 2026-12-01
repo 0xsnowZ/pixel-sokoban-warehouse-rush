@@ -749,9 +749,29 @@ const TRANSLATIONS: Dictionary = {
 		"ar": "مهمة اليوم • سلسلة %d (+3 تلميحات)"
 	},
 	"DAILY_SHIFT_CLEARED": {
-		"en": "DAILY SHIFT: CLEARED ✓ (STREAK: %d)",
-		"fr": "DÉFI DU JOUR : RÉUSSI ✓ (SÉRIE : %d)",
-		"ar": "مهمة اليوم: مكتملة ✓ (السلسلة: %d)"
+		"en": "DAILY SHIFT: CLEARED (STREAK: %d)",
+		"fr": "DÉFI DU JOUR : RÉUSSI (SÉRIE : %d)",
+		"ar": "مهمة اليوم: مكتملة (السلسلة: %d)"
+	},
+	"DAILY_SHIFT_TITLE": {
+		"en": "DAILY SHIFT",
+		"fr": "DÉFI DU JOUR",
+		"ar": "مهمة اليوم"
+	},
+	"DAILY_SHIFT_CLEARED_SHORT": {
+		"en": "DAILY SHIFT CLEARED",
+		"fr": "DÉFI DU JOUR RÉUSSI",
+		"ar": "مهمة اليوم مكتملة"
+	},
+	"DAILY_SHIFT_PILL_REWARD": {
+		"en": "+3 HINTS",
+		"fr": "+3 INDICES",
+		"ar": "+3 تلميحات"
+	},
+	"DAILY_SHIFT_PILL_STREAK": {
+		"en": "%d STREAK",
+		"fr": "SÉRIE %d",
+		"ar": "سلسلة %d"
 	},
 	"GAME_DAILY_SHIFT": {
 		"en": "DAILY SHIFT • STREAK: %d",

@@ -431,16 +431,28 @@ func test_achievements_modal() -> void:
 func test_breakout_hit_menu_features() -> void:
 	var menu: Control = create_test_menu()
 
-	# 1. Daily Shift Hero Button
+	# 1. Daily Shift Industrial Arcade Plaque
 	assert_true(menu.daily_shift_btn != null, "Daily Shift hero button created on main menu")
-	assert_true("DAILY SHIFT" in menu.daily_shift_btn.text, "Daily Shift button displays DAILY SHIFT")
+	assert_true("DAILY SHIFT" in menu.daily_shift_btn.text, "Daily Shift button preserves DAILY SHIFT text")
 	assert_true(menu.daily_shift_btn.visible, "Daily Shift button is visible")
+	assert_equal(menu.daily_shift_btn.icon, null, "Daily Shift button centers custom icon row without orphan left icon")
+
+	var ds_title: Label = menu.daily_shift_btn.find_child("DailyShiftTitle", true, false) as Label
+	var ds_pill_lbl: Label = menu.daily_shift_btn.find_child("DailyShiftPillLabel", true, false) as Label
+	var ds_pill_icon: TextureRect = menu.daily_shift_btn.find_child("DailyShiftPillIcon", true, false) as TextureRect
+	var ds_icon: TextureRect = menu.daily_shift_btn.find_child("DailyShiftIcon", true, false) as TextureRect
+	assert_true(ds_title != null and ds_title.text == "DAILY SHIFT", "Daily Shift displays crisp uppercase title")
+	assert_true(ds_pill_lbl != null and "+3 HINTS" in ds_pill_lbl.text, "Daily Shift displays centered +3 HINTS reward indicator")
+	assert_true(ds_icon != null and ds_icon.texture == menu.icon_calendar, "Fresh Daily Shift uses calendar emblem")
 
 	# Test daily challenge streak update
 	if menu.save_mgr:
 		menu.save_mgr.record_daily_challenge_completed()
 		menu._update_menu_state()
-		assert_true("CLEARED ✓" in menu.daily_shift_btn.text, "Daily Shift button indicates CLEARED after completion")
+		assert_true("CLEARED" in menu.daily_shift_btn.text and not ("✓" in menu.daily_shift_btn.text), "Cleared Daily Shift text omits redundant checkmark")
+		assert_true(ds_icon.texture == menu.icon_check, "Cleared Daily Shift switches icon to green check")
+		assert_true(ds_title.text == "DAILY SHIFT CLEARED", "Cleared Daily Shift updates plaque title cleanly")
+		assert_true("1 STREAK" in ds_pill_lbl.text and ds_pill_icon.visible and ds_pill_icon.texture == menu.icon_flame, "Cleared Daily Shift displays flame icon + 1 STREAK")
 
 	# 2. Star Vault Milestone Modal (Redesigned Card + Reward Pill + Chaining + Deferred Pill)
 	for i in range(9):
