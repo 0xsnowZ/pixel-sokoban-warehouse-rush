@@ -288,7 +288,7 @@ func test_harmonic_goal_docking() -> void:
 	audio_mgr.set_dock_progress(0, 4, true)
 	assert_equal(audio_mgr.current_dock_progress, 0.0, "Dock progress is 0.0")
 	var cutoff_0: float = audio_mgr.get_current_music_cutoff()
-	assert_equal(cutoff_0, 650.0, "BGM at 0% docked filtered to ambient low-pass cutoff (650 Hz)")
+	assert_equal(cutoff_0, 4200.0, "BGM at 0% docked preserves warm clarity cutoff (4,200 Hz)")
 
 	audio_mgr.set_dock_progress(1, 4, true)
 	assert_equal(audio_mgr.current_dock_progress, 0.25, "Dock progress is 0.25")

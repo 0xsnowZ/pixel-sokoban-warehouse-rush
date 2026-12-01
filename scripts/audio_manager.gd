@@ -48,7 +48,7 @@ var _dock_volume_offset_db: float = 0.0
 var _music_lpf: AudioEffectLowPassFilter = null
 var _lpf_cutoff_tween: Tween = null
 const LPF_MENU_CUTOFF: float = 20500.0
-const LPF_BASE_CUTOFF: float = 650.0
+const LPF_BASE_CUTOFF: float = 4200.0
 
 # Dynamic Anti-Fatigue Footstep & Voice Management
 var _footstep_toggle: bool = false
@@ -381,7 +381,7 @@ func set_dock_progress(docked_count: int, total_goals: int, immediate: bool = fa
 	current_dock_progress = clampf(float(current_docked_count) / float(current_total_goals), 0.0, 1.0)
 
 	var target_cutoff: float = get_target_harmonic_cutoff(current_dock_progress)
-	_dock_volume_offset_db = lerpf(-0.8, 0.0, current_dock_progress)
+	_dock_volume_offset_db = 0.0
 
 	_set_lpf_cutoff(target_cutoff, immediate)
 	_smooth_volume_to(get_effective_music_volume_db(), 0.1 if immediate else 0.45)
@@ -397,13 +397,13 @@ func get_target_harmonic_cutoff(progress: float) -> float:
 	elif progress >= 0.999:
 		return LPF_MENU_CUTOFF
 	elif progress <= 0.25:
-		return lerpf(650.0, 2200.0, progress / 0.25)
+		return lerpf(LPF_BASE_CUTOFF, 6800.0, progress / 0.25)
 	elif progress <= 0.50:
-		return lerpf(2200.0, 5500.0, (progress - 0.25) / 0.25)
+		return lerpf(6800.0, 10500.0, (progress - 0.25) / 0.25)
 	elif progress <= 0.75:
-		return lerpf(5500.0, 11000.0, (progress - 0.50) / 0.25)
+		return lerpf(10500.0, 15500.0, (progress - 0.50) / 0.25)
 	else:
-		return lerpf(11000.0, 20500.0, (progress - 0.75) / 0.25)
+		return lerpf(15500.0, LPF_MENU_CUTOFF, (progress - 0.75) / 0.25)
 
 
 func _set_lpf_cutoff(target_hz: float, immediate: bool = false) -> void:
