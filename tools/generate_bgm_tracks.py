@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Pixel Porter - Studio-Grade Procedural Ambient & Lo-Fi BGM Generator
-Generates 2 deeply calm, chilling, non-fatiguing, seamlessly looping pieces:
-1. assets/audio/bgm_lofi_shift.ogg ("Warehouse Chill" - 68 BPM Lo-Fi Rhodes, felt bell motifs, warm analog pad, brushed percussion & velvet hall reverb)
-2. assets/audio/bgm_industrial_pulse.ogg ("Industrial Pulse" - 72 BPM Deep Ambient Warehouse twilight with drifting glass pads, ping-pong marimba/kalimba echoes & spacious shimmer reverb)
+Pixel Porter - Studio-Clean Chill & Ambient BGM Generator (float64 DSP)
+Generates 2 deeply calm, clear, non-fatiguing, seamlessly looping soundtracks:
+1. assets/audio/bgm_lofi_shift.ogg ("Warehouse Chill" - Warm 70 BPM Lo-Fi Felt Rhodes, Upright Bass, Gentle Groove & Lyrical Melody)
+2. assets/audio/bgm_industrial_pulse.ogg ("Industrial Pulse" - Tranquil 66 BPM Acoustic Felt Piano, Cushion Pads & Atmospheric Hall)
 """
 
 import os
@@ -21,661 +21,535 @@ def midi_to_freq(m: float) -> float:
     return 440.0 * (2.0 ** ((m - 69.0) / 12.0))
 
 
-def next_pow2(n: int) -> int:
-    return 1 << (n - 1).bit_length()
+def smooth_fft_len(target_n: int) -> int:
+    """Finds nearest >= target_n consisting only of factors 2, 3, 5 so numpy FFT finishes rapidly."""
+    best = target_n * 2
+    p2 = 1
+    while p2 <= best:
+        p3 = p2
+        while p3 <= best:
+            p5 = p3
+            while p5 < target_n:
+                p5 *= 5
+            if p5 < best:
+                best = p5
+            p3 *= 3
+        p2 *= 2
+    return best
 
 
 def fft_band_filter(sig: np.ndarray, sr: int, hp_hz: float = 0.0, lp_hz: float = 20000.0, slope: float = 2.0) -> np.ndarray:
-    """Zero-phase smooth frequency-domain filter for warm organic sculpting."""
     n = len(sig)
-    spec = np.fft.rfft(sig)
+    spec = np.fft.rfft(sig.astype(np.float64))
     freqs = np.fft.rfftfreq(n, 1.0 / sr)
     gain = np.ones_like(freqs)
     if hp_hz > 0.0:
-        # Smooth Butterworth-like high-pass magnitude curve
-        ratio_hp = np.maximum(freqs, 1e-6) / hp_hz
-        gain *= 1.0 / np.sqrt(1.0 + (1.0 / ratio_hp) ** (2.0 * slope))
+        r_hp = np.maximum(freqs, 1e-6) / hp_hz
+        gain *= 1.0 / np.sqrt(1.0 + (1.0 / r_hp) ** (2.0 * slope))
         gain[0] = 0.0
     if lp_hz < sr * 0.49:
-        ratio_lp = freqs / lp_hz
-        gain *= 1.0 / np.sqrt(1.0 + ratio_lp ** (2.0 * slope))
-    return np.fft.irfft(spec * gain, n=n).astype(np.float32)
+        r_lp = freqs / lp_hz
+        gain *= 1.0 / np.sqrt(1.0 + r_lp ** (2.0 * slope))
+    return np.fft.irfft(spec * gain, n=n)
 
 
 def pink_noise(length: int, rng: np.random.Generator, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Generates warm 1/f pink noise via spectral weighting (zero harsh white-noise hiss)."""
-    white = rng.standard_normal(length).astype(np.float32)
+    white = rng.standard_normal(length)
     spec = np.fft.rfft(white)
     freqs = np.fft.rfftfreq(length, 1.0 / sr)
-    scale = 1.0 / np.maximum(freqs, 20.0) ** 0.55
+    scale = 1.0 / np.maximum(freqs, 25.0) ** 0.55
     scale[0] = 0.0
-    pink = np.fft.irfft(spec * scale, n=length).astype(np.float32)
-    std = float(np.std(pink)) + 1e-9
-    return (pink / std).astype(np.float32)
+    pink = np.fft.irfft(spec * scale, n=length)
+    return pink / (np.std(pink) + 1e-12)
 
 
-def generate_velvet_ir(decay_sec: float = 2.5, damp_hz: float = 1950.0, sr: int = SAMPLE_RATE, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
-    """Synthesizes a lush, smooth, dark-damped stereo algorithmic hall impulse response."""
-    rng = np.random.default_rng(seed)
-    ir_len = int((decay_sec * 1.35) * sr)
-    t = np.linspace(0.0, ir_len / sr, ir_len, endpoint=False, dtype=np.float32)
-
-    # Gradual diffusion density swell + exponential RT60 decay
-    env = (1.0 - np.exp(-t / 0.035)) * np.exp(-t * (6.9 / max(decay_sec, 0.2)))
-
-    noise_l = rng.standard_normal(ir_len).astype(np.float32)
-    noise_r = rng.standard_normal(ir_len).astype(np.float32)
-
-    # Smooth early diffuse taps blended into lush uncorrelated late tail
-    ir_l = noise_l * env
-    ir_r = noise_r * env
-
-    # Early reflections spread across stereo space
-    early_l = [(0.017, 0.42), (0.029, 0.30), (0.043, 0.22), (0.061, 0.16)]
-    early_r = [(0.021, 0.42), (0.034, 0.30), (0.051, 0.22), (0.068, 0.16)]
-    for dt, g in early_l:
-        idx = int(dt * sr)
-        if idx < ir_len:
-            ir_l[idx] += g
-    for dt, g in early_r:
-        idx = int(dt * sr)
-        if idx < ir_len:
-            ir_r[idx] += g
-
-    # Dark velvet damping removes metallic high-frequency fizz
-    ir_l = fft_band_filter(ir_l, sr, hp_hz=95.0, lp_hz=damp_hz, slope=1.8)
-    ir_r = fft_band_filter(ir_r, sr, hp_hz=95.0, lp_hz=damp_hz, slope=1.8)
-
-    # Normalize IR energy so wet level stays predictable
-    rms = float(np.sqrt(0.5 * (np.sum(ir_l ** 2) + np.sum(ir_r ** 2)))) + 1e-9
-    return (ir_l / rms).astype(np.float32), (ir_r / rms).astype(np.float32)
-
-
-def apply_lush_stereo_reverb(left: np.ndarray, right: np.ndarray, wet_mix: float = 0.28, decay_sec: float = 2.6, damp_hz: float = 1950.0, sr: int = SAMPLE_RATE, seed: int = 42) -> tuple[np.ndarray, np.ndarray]:
-    """Convolves stereo signal with decorrelated warm velvet hall impulse response via FFT."""
-    ir_l, ir_r = generate_velvet_ir(decay_sec=decay_sec, damp_hz=damp_hz, sr=sr, seed=seed)
-    n_sig = len(left)
-    n_ir = len(ir_l)
-    n_fft = next_pow2(n_sig + n_ir - 1)
-
-    spec_l = np.fft.rfft(left, n=n_fft)
-    spec_r = np.fft.rfft(right, n=n_fft)
-    spec_irl = np.fft.rfft(ir_l, n=n_fft)
-    spec_irr = np.fft.rfft(ir_r, n=n_fft)
-
-    # Subtle cross-blend feeds 26% opposite stereo channel into reverb for wide yet mono-safe depth
-    wet_l = np.fft.irfft((spec_l * 0.74 + spec_r * 0.26) * spec_irl, n=n_fft)[:n_sig].astype(np.float32)
-    wet_r = np.fft.irfft((spec_r * 0.74 + spec_l * 0.26) * spec_irr, n=n_fft)[:n_sig].astype(np.float32)
-
-    dry_mix = 1.0 - wet_mix * 0.30
-    return (left * dry_mix + wet_l * wet_mix).astype(np.float32), (right * dry_mix + wet_r * wet_mix).astype(np.float32)
-
-
-def apply_stereo_ping_pong_delay(left: np.ndarray, right: np.ndarray, delay_sec: float, feedback: float = 0.38, wet: float = 0.32, damp_hz: float = 1750.0, sr: int = SAMPLE_RATE) -> tuple[np.ndarray, np.ndarray]:
-    """Warm tape ping-pong delay with high-cut damping across echoes."""
-    d_samples = int(delay_sec * sr)
+def apply_schroeder_hall_reverb(left: np.ndarray, right: np.ndarray, rt60_sec: float = 1.6, damp_hz: float = 2600.0, wet_mix: float = 0.22, sr: int = SAMPLE_RATE) -> tuple[np.ndarray, np.ndarray]:
+    """
+    True noise-free, circular Frequency-Domain Schroeder/Moorer Algorithmic Hall Reverb.
+    Uses 4 mutually-prime damped feedback comb delays per channel + 2 cascaded unity-gain allpass diffusers.
+    Mathematically smooth decay, zero graininess, and naturally seamless across the loop boundary!
+    """
     n = len(left)
-    out_l = np.zeros(n, dtype=np.float32)
-    out_r = np.zeros(n, dtype=np.float32)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    w = 2.0 * math.pi * freqs / sr
 
-    cur_l = fft_band_filter(left, sr, hp_hz=180.0, lp_hz=damp_hz, slope=1.5)
-    cur_r = fft_band_filter(right, sr, hp_hz=180.0, lp_hz=damp_hz, slope=1.5)
+    # One-pole damping transfer inside each feedback loop: L(w) = (1 - a) / (1 - a * e^{-jw})
+    # Cutoff a = exp(-2 * pi * damp_hz / sr)
+    a_damp = math.exp(-2.0 * math.pi * damp_hz / sr)
+    z1 = np.exp(-1j * w)
+    lp_loop = (1.0 - a_damp) / (1.0 - a_damp * z1)
 
-    gain = wet
-    for tap_idx in range(1, 7):
-        shift = tap_idx * d_samples
-        if shift >= n:
-            break
-        if tap_idx % 2 == 1:
-            out_r[shift:] += cur_l[:-shift] * gain
-        else:
-            out_l[shift:] += cur_r[:-shift] * gain
-        gain *= feedback
-        cur_l = fft_band_filter(cur_l, sr, hp_hz=200.0, lp_hz=damp_hz * (0.86 ** tap_idx), slope=1.3)
-        cur_r = fft_band_filter(cur_r, sr, hp_hz=200.0, lp_hz=damp_hz * (0.86 ** tap_idx), slope=1.3)
+    # Mutually prime comb delay lengths (~29ms to ~52ms, decorrelated L/R)
+    combs_l = [1307, 1597, 1913, 2269]
+    combs_r = [1373, 1657, 1987, 2347]
 
+    def channel_reverb(sig: np.ndarray, comb_delays: list[int], ap_delays: list[int]) -> np.ndarray:
+        spec = np.fft.rfft(sig.astype(np.float64))
+        comb_sum = np.zeros_like(spec)
+        for d in comb_delays:
+            g = 10.0 ** (-3.0 * (d / sr) / max(rt60_sec, 0.2))
+            zd = np.exp(-1j * w * d)
+            # H(w) = 1 / (1 - g * L(w) * z^{-d})
+            comb_sum += spec / (1.0 - g * lp_loop * zd)
+        wet = comb_sum * (1.0 / len(comb_delays))
+        # Cascade 2 smooth allpass diffusers
+        ap_g = 0.52
+        for ap_d in ap_delays:
+            zap = np.exp(-1j * w * ap_d)
+            wet = wet * ((-ap_g + zap) / (1.0 - ap_g * zap))
+        return np.fft.irfft(wet, n=n)
+
+    wet_l = channel_reverb(left * 0.80 + right * 0.20, combs_l, [227, 557])
+    wet_r = channel_reverb(right * 0.80 + left * 0.20, combs_r, [251, 593])
+
+    dry_gain = 1.0 - wet_mix * 0.28
+    out_l = left * dry_gain + wet_l * wet_mix
+    out_r = right * dry_gain + wet_r * wet_mix
     return out_l, out_r
 
 
-def make_seamless_loop(audio_stereo: np.ndarray, loop_samples: int, tail_samples: int) -> np.ndarray:
-    """Wraps trailing reverb/notes circularly and symmetrically smooths the seam boundary."""
-    main = audio_stereo[:, :loop_samples].copy()
-    tail = audio_stereo[:, loop_samples:loop_samples + tail_samples]
-    wrap_len = min(tail.shape[1], main.shape[1])
-    main[:, :wrap_len] += tail[:, :wrap_len]
+def apply_circular_echo(left: np.ndarray, right: np.ndarray, delay_sec: float, feedback: float = 0.36, wet: float = 0.32, damp_hz: float = 1800.0, sr: int = SAMPLE_RATE) -> tuple[np.ndarray, np.ndarray]:
+    """Warm circular ping-pong tape echo (seamless around loop boundary via roll)."""
+    n = len(left)
+    d = int(delay_sec * sr) % n
+    cur_l = fft_band_filter(left, sr, hp_hz=180.0, lp_hz=damp_hz, slope=1.5)
+    cur_r = fft_band_filter(right, sr, hp_hz=180.0, lp_hz=damp_hz, slope=1.5)
+    out_l = np.zeros(n, dtype=np.float64)
+    out_r = np.zeros(n, dtype=np.float64)
+    gain = wet
+    for tap in range(1, 6):
+        shift = (tap * d) % n
+        if tap % 2 == 1:
+            out_r += np.roll(cur_l, shift) * gain
+        else:
+            out_l += np.roll(cur_r, shift) * gain
+        gain *= feedback
+        cur_l = fft_band_filter(cur_l, sr, hp_hz=200.0, lp_hz=damp_hz * (0.85 ** tap), slope=1.3)
+        cur_r = fft_band_filter(cur_r, sr, hp_hz=200.0, lp_hz=damp_hz * (0.85 ** tap), slope=1.3)
+    return out_l, out_r
 
-    # Symmetric overlap micro-blend across boundary for click-free Vorbis looping
-    fade_len = min(int(0.030 * SAMPLE_RATE), loop_samples // 16)
-    alpha = np.linspace(0.0, 1.0, fade_len, endpoint=False, dtype=np.float32)
-    w_in = np.sin(0.5 * math.pi * alpha) ** 2
-    w_out = 1.0 - w_in
-    end_seg = main[:, -fade_len:].copy()
-    start_seg = main[:, :fade_len].copy()
-    seam_val = 0.5 * (start_seg[:, :1] + end_seg[:, -1:])
-    main[:, :fade_len] = start_seg * w_in + seam_val * w_out
-    main[:, -fade_len:] = end_seg * w_out + seam_val * w_in
-    return main
 
-
-def master_chill_stereo(stereo: np.ndarray, target_rms_db: float = -19.5, lp_cutoff: float = 5600.0, sr: int = SAMPLE_RATE) -> np.ndarray:
+def master_calm_stereo(stereo: np.ndarray, target_rms_db: float = -22.0, lp_cutoff: float = 5500.0, sr: int = SAMPLE_RATE) -> np.ndarray:
     """
-    Circular zero-phase mastering chain:
-    - Balances warm sub-bass (60-115Hz ~18-24%) with lush Rhodes/pad midrange and gentle airy top
-    - Preserves sparkle above 2kHz so Godot's adaptive 650Hz->20.5kHz puzzle LPF blooms clearly
-    - Keeps stereo width lush on headphones while remaining clean on mono speakers
+    Warm, relaxed mastering curve:
+    - Keeps gentle sub-bass warmth (~20-26% <120Hz), lush natural piano/Rhodes mids, soft smooth top
+    - Calm unobtrusive playback loudness (-22 dB RMS, soft ceiling -8.5 dB)
+    - Zero loop discontinuity
     """
     n = stereo.shape[1]
     freqs = np.fft.rfftfreq(n, 1.0 / sr)
 
-    # 1. Clean subsonic high-pass @ 30 Hz
-    hp = 1.0 / np.sqrt(1.0 + (30.0 / np.maximum(freqs, 1.0)) ** 4.0)
+    hp = 1.0 / np.sqrt(1.0 + (28.0 / np.maximum(freqs, 1.0)) ** 4.0)
     hp[0] = 0.0
-
-    # 2. Silky analog tape head roll-off @ lp_cutoff
     lp = 1.0 / np.sqrt(1.0 + (freqs / lp_cutoff) ** 3.0)
 
-    # 3. Musical tonal sculpting EQ (warm cushion sub + balanced mid + airy upper chime glow)
     eq_db = np.zeros_like(freqs)
-    # Gentle cushion shelf around 75 Hz (-1.2 dB prevents sub bloat while preserving warmth)
-    eq_db += -1.2 * (1.0 / (1.0 + (freqs / 75.0) ** 3.0))
-    # Clean boxiness dip around 220 Hz (-1.4 dB)
-    eq_db += -1.4 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 220.0)) / 0.50) ** 2.0)
-    # Warm Rhodes & pad body around 460 Hz (+1.4 dB)
-    eq_db += 1.4 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 460.0)) / 0.85) ** 2.0)
-    # Airy harmonic chime brilliance around 2400 Hz (+2.2 dB -> rewards solving crates via Godot LPF!)
-    eq_db += 2.2 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 2400.0)) / 0.75) ** 2.0)
+    # Gentle sub shelf below 90 Hz (-2.2 dB) keeps upright bass cushion without obscuring chords
+    eq_db += -2.2 * (1.0 / (1.0 + (freqs / 90.0) ** 3.0))
+    # Tiny warmth clarity dip around 230 Hz (-1.0 dB)
+    eq_db += -1.0 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 230.0)) / 0.55) ** 2.0)
+    # Warm melodic presence around 680 Hz (+1.8 dB) and gentle bell air around 1600 Hz (+1.5 dB)
+    eq_db += 1.8 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 680.0)) / 0.85) ** 2.0)
+    eq_db += 1.5 * np.exp(-0.5 * ((np.log2(np.maximum(freqs, 10.0) / 1600.0)) / 0.70) ** 2.0)
 
-    master_curve = (hp * lp * (10.0 ** (eq_db / 20.0))).astype(np.float32)
+    curve = hp * lp * (10.0 ** (eq_db / 20.0))
 
-    out = np.zeros_like(stereo)
+    out = np.zeros((2, n), dtype=np.float64)
     for ch in range(2):
-        spec = np.fft.rfft(stereo[ch])
-        out[ch] = np.fft.irfft(spec * master_curve, n=n).astype(np.float32)
+        out[ch] = np.fft.irfft(np.fft.rfft(stereo[ch]) * curve, n=n)
 
-    # Gentle stereo glue (keep correlation naturally mono-safe ~0.42-0.55)
+    # Lush stereo spatial image (~0.60 stereo correlation -> spacious yet mono-safe)
     mid = 0.5 * (out[0] + out[1])
     side = 0.5 * (out[0] - out[1])
-    out[0] = mid + side * 0.78
-    out[1] = mid - side * 0.78
+    out[0] = mid + side * 1.12
+    out[1] = mid - side * 1.12
 
-    # Subtle warm tape saturation
-    out = np.tanh(out * 1.12) / 1.12
-
-    # Loudness matching to calm target RMS (-19.5 dB)
+    # Loudness calibrate calmly (-22 dB RMS keeps background music deeply restful behind SFX)
     mono = 0.5 * (out[0] + out[1])
     cur_rms = float(np.sqrt(np.mean(mono ** 2))) + 1e-12
     target_rms = 10.0 ** (target_rms_db / 20.0)
     out *= (target_rms / cur_rms)
 
-    # Soft transparent brickwall limiter ceiling @ -3.5 dB
-    ceiling = 10.0 ** (-3.5 / 20.0)
+    # Soft brickwall peak ceiling @ -8.0 dB (zero harsh spikes)
+    ceiling = 10.0 ** (-8.0 / 20.0)
     peak = float(np.max(np.abs(out)))
     if peak > ceiling:
         out = ceiling * np.tanh(out / ceiling)
 
-    # Guarantee smooth matching endpoint continuity
-    fade_n = min(int(0.012 * sr), n // 32)
+    # Tiny circular crossfade over 8ms to preserve exact Vorbis loop continuity
+    fade_n = min(int(0.008 * sr), n // 32)
     edge = 0.5 * (out[:, 0:1] + out[:, -1:])
-    ramp = np.linspace(0.0, 1.0, fade_n, endpoint=True, dtype=np.float32)
+    ramp = np.linspace(0.0, 1.0, fade_n, endpoint=True, dtype=np.float64)
     out[:, :fade_n] = edge * (1.0 - ramp) + out[:, :fade_n] * ramp
     out[:, -fade_n:] = out[:, -fade_n:] * (1.0 - ramp) + edge * ramp
     return out.astype(np.float32)
 
 
+def add_circular_note(buf_l: np.ndarray, buf_r: np.ndarray, start_idx: int, wave_l: np.ndarray, wave_r: np.ndarray | None = None, gain_l: float = 1.0, gain_r: float = 1.0) -> None:
+    """Adds a note buffer circularly inside a loop array (reverb/note tails wrap cleanly into start)."""
+    n = len(buf_l)
+    m = min(len(wave_l), n)
+    w_r = wave_l if wave_r is None else wave_r
+    idx = start_idx % n
+    first = min(m, n - idx)
+    buf_l[idx:idx + first] += wave_l[:first] * gain_l
+    buf_r[idx:idx + first] += w_r[:first] * gain_r
+    rem = m - first
+    if rem > 0:
+        buf_l[:rem] += wave_l[first:first + rem] * gain_l
+        buf_r[:rem] += w_r[first:first + rem] * gain_r
+
+
 # ==============================================================================
-# TRACK 1: "Warehouse Chill" (68 BPM Deep Lo-Fi Rhodes & Felt Piano Soundscape)
+# ACOUSTIC INSTRUMENT SYNTHESIS (100% float64 Analytic Phase — Zero Grit)
 # ==============================================================================
 
-def synth_warm_rhodes_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE, rng: np.random.Generator | None = None, strum_ms: float = 28.0) -> tuple[np.ndarray, np.ndarray]:
-    """Expressive vintage Rhodes chord with rolled finger strum, tape wow, warm tines & stereo tremolo."""
+def synth_felt_rhodes_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE, rng: np.random.Generator | None = None, strum_ms: float = 24.0, amp: float = 0.18) -> tuple[np.ndarray, np.ndarray]:
+    """Warm felt electric piano chord that decays gently and breathes naturally (never drones)."""
     n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
-    chord_l = np.zeros(n_samples, dtype=np.float32)
-    chord_r = np.zeros(n_samples, dtype=np.float32)
+    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
+    chord_l = np.zeros(n_samples, dtype=np.float64)
+    chord_r = np.zeros(n_samples, dtype=np.float64)
 
-    # Subtle tape wow pitch drift (~0.24 Hz)
-    wow_lfo = 1.0 + 0.0012 * np.sin(2.0 * math.pi * 0.24 * t + (0.4 if rng is None else float(rng.uniform(0, 6.28))))
+    # Smooth analytic vibrato/wow integral: sin(2*pi*f*t + mod_index * sin(2*pi*w_f*t))
+    wow_f = 0.30
+    wow_phase_offset = 0.0 if rng is None else float(rng.uniform(0.0, 2.0 * math.pi))
+    fade_out = np.minimum(1.0, (duration_sec - t) / 0.18)
 
-    # Slow hypnotic stereo tremolo (2.8 Hz gentle sway)
-    trem_l = 1.0 + 0.08 * np.sin(2.0 * math.pi * 2.8 * t)
-    trem_r = 1.0 + 0.08 * np.sin(2.0 * math.pi * 2.8 * t + 0.55 * math.pi)
-
-    # Smooth tail fade-out on chord end so notes never click
-    fade_out = np.minimum(1.0, (duration_sec - t) / 0.14)
+    # Natural stereo auto-pan tremolo (gentle 2.4 Hz)
+    trem_l = 1.0 + 0.06 * np.sin(2.0 * math.pi * 2.4 * t)
+    trem_r = 1.0 + 0.06 * np.sin(2.0 * math.pi * 2.4 * t + 0.5 * math.pi)
 
     for i, midi_val in enumerate(chord_midi):
-        delay_sec = i * (strum_ms / 1000.0)
-        if rng is not None:
-            delay_sec += float(rng.uniform(0.0, 0.008))
-        start_idx = int(delay_sec * sr)
-        if start_idx >= n_samples:
+        delay_sec = i * (strum_ms / 1000.0) + (0.0 if rng is None else float(rng.uniform(0.0, 0.005)))
+        s_idx = int(delay_sec * sr)
+        if s_idx >= n_samples:
             continue
 
-        t_note = t[:n_samples - start_idx]
+        tn = t[:n_samples - s_idx]
         freq = midi_to_freq(midi_val)
-        phase = 2.0 * math.pi * np.cumsum(freq * wow_lfo[:len(t_note)]) / sr
+        # Analytic phase integration (float64 exact!)
+        mod = (0.0009 * freq / wow_f) * (np.sin(2.0 * math.pi * wow_f * tn + wow_phase_offset) - math.sin(wow_phase_offset))
+        ph = 2.0 * math.pi * freq * tn + mod
 
-        attack = np.minimum(1.0, t_note / 0.022)
-        env1 = np.exp(-t_note / 2.9) * attack
-        env2 = np.exp(-t_note / 1.4) * attack
-        env3 = np.exp(-t_note / 0.65) * attack
-        env_tine = np.exp(-t_note / 0.045) * np.minimum(1.0, t_note / 0.008)
+        atk = np.minimum(1.0, tn / 0.018)
+        # Smooth organic piano decay: ~1.5s natural fade so notes clear space before next chord!
+        env1 = atk * np.exp(-tn / 1.55)
+        env2 = atk * np.exp(-tn / 0.72)
+        env3 = atk * np.exp(-tn / 0.32)
+        env_tine = np.minimum(1.0, tn / 0.006) * np.exp(-tn / 0.032)
 
-        # Warm electric piano spectrum: rich fundamental + warm 2nd + soft 3rd + delicate felt tine kiss
-        h1 = np.sin(phase) * env1
-        h2 = 0.38 * np.sin(2.0 * phase) * env2
-        h3 = 0.12 * np.sin(3.0 * phase) * env3
-        tine = 0.035 * np.sin(5.92 * phase) * env_tine
+        h1 = np.sin(ph) * env1
+        h2 = 0.24 * np.sin(2.0 * ph) * env2
+        h3 = 0.06 * np.sin(3.0 * ph) * env3
+        tine = 0.025 * np.sin(6.05 * ph) * env_tine
 
-        # Velocity softens slightly across higher extensions for velvet voicing
-        vel = 1.0 - 0.06 * i
-        note_wave = (h1 + h2 + h3 + tine) * vel * fade_out[start_idx:]
+        vel = 1.0 - 0.07 * i
+        note = (h1 + h2 + h3 + tine) * vel * fade_out[s_idx:]
+        pan = 0.5 + 0.20 * math.sin(i * 1.4)
+        chord_l[s_idx:] += note * (1.0 - pan)
+        chord_r[s_idx:] += note * pan
 
-        pan = 0.5 + 0.24 * math.sin(i * 1.45)
-        chord_l[start_idx:] += note_wave * (1.0 - pan)
-        chord_r[start_idx:] += note_wave * pan
-
-    chord_l = np.tanh(chord_l * 0.62) * trem_l
-    chord_r = np.tanh(chord_r * 0.62) * trem_r
-    return chord_l.astype(np.float32), chord_r.astype(np.float32)
+    chord_l = np.tanh(chord_l * 0.75) * trem_l * amp
+    chord_r = np.tanh(chord_r * 0.75) * trem_r * amp
+    return chord_l, chord_r
 
 
-def synth_warm_pad_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE) -> tuple[np.ndarray, np.ndarray]:
-    """Lush, low-profile warm analog pad gliding softly behind the Rhodes."""
+def synth_felt_piano_note(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE, amp: float = 0.09, decay_tau: float = 1.25) -> np.ndarray:
+    """Delicate close-mic acoustic felt piano / warm Rhodes bell note."""
     n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
-    env = np.minimum(1.0, t / 1.1) * np.minimum(1.0, (duration_sec - t) / 1.2)
-    pad_l = np.zeros(n_samples, dtype=np.float32)
-    pad_r = np.zeros(n_samples, dtype=np.float32)
-
-    for i, midi_val in enumerate(chord_midi[1:4]):  # Warm mid-voicing notes (excludes deep root)
-        freq = midi_to_freq(midi_val)
-        w1 = np.sin(2.0 * math.pi * freq * 0.9985 * t)
-        w2 = np.sin(2.0 * math.pi * freq * 1.0015 * t + 0.7)
-        w3 = 0.22 * np.sin(2.0 * math.pi * freq * 2.0 * t)
-        note = 0.5 * (w1 + w2) + w3
-        pan = 0.5 + 0.30 * math.cos(i * 1.9)
-        pad_l += note * (1.0 - pan)
-        pad_r += note * pan
-
-    return (pad_l * env * 0.14).astype(np.float32), (pad_r * env * 0.14).astype(np.float32)
-
-
-def synth_round_upright_bass(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Warm damped upright/finger bass that sits gently under chords without overpowering."""
-    n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
+    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
     freq = midi_to_freq(midi_val)
-    attack = np.minimum(1.0, t / 0.032)
-    release = np.minimum(1.0, (duration_sec - t) / 0.12)
-    env = attack * release * np.exp(-t / 2.2)
+    atk = np.minimum(1.0, t / 0.014)
+    rel = np.minimum(1.0, (duration_sec - t) / 0.16)
+    e1 = atk * rel * np.exp(-t / decay_tau)
+    e2 = atk * rel * np.exp(-t / (decay_tau * 0.48))
+    e3 = atk * rel * np.exp(-t / (decay_tau * 0.20))
 
-    # Warm wood fundamental + rich 2nd harmonic (makes bass audible on small mobile speakers too!)
-    w1 = 0.72 * np.sin(2.0 * math.pi * freq * t)
-    w2 = 0.38 * np.sin(2.0 * math.pi * 2.0 * freq * t) * np.exp(-t / 1.1)
-    w3 = 0.10 * np.sin(2.0 * math.pi * 3.0 * freq * t) * np.exp(-t / 0.45)
-    return (np.tanh((w1 + w2 + w3) * 1.1) * env * 0.15).astype(np.float32)
+    ph = 2.0 * math.pi * freq * t
+    # Slight felt hammer thump at attack
+    felt = 0.035 * np.sin(2.0 * math.pi * (freq * 0.5) * t) * np.minimum(1.0, t / 0.004) * np.exp(-t / 0.04)
+    w = (np.sin(ph) * e1 + 0.26 * np.sin(2.0 * ph) * e2 + 0.06 * np.sin(3.0 * ph) * e3 + felt)
+    return w * amp
 
 
-def synth_felt_bell_note(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Warm felt-mallet bell / celesta note with soft acoustic warmth and zero harsh click."""
+def synth_acoustic_upright_bass(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE, amp: float = 0.15) -> np.ndarray:
+    """Clean, round upright acoustic bass note with warm wood body."""
     n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
+    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
     freq = midi_to_freq(midi_val)
-    attack = np.minimum(1.0, t / 0.025)
-    release = np.minimum(1.0, (duration_sec - t) / 0.15)
-    env = attack * release * np.exp(-t / 1.45)
-    w = (
-        np.sin(2.0 * math.pi * freq * t)
-        + 0.28 * np.sin(2.0 * math.pi * 2.0 * freq * t) * np.exp(-t / 0.75)
-        + 0.06 * np.sin(2.0 * math.pi * 3.0 * freq * t) * np.exp(-t / 0.25)
-    )
-    return (w * env * 0.065).astype(np.float32)
+    atk = np.minimum(1.0, t / 0.022)
+    rel = np.minimum(1.0, (duration_sec - t) / 0.12)
+    env = atk * rel * np.exp(-t / 1.45)
+    ph = 2.0 * math.pi * freq * t
+    w = 0.78 * np.sin(ph) + 0.30 * np.sin(2.0 * ph) * np.exp(-t / 0.65) + 0.07 * np.sin(3.0 * ph) * np.exp(-t / 0.25)
+    return np.tanh(w * 1.05) * env * amp
 
+
+# ==============================================================================
+# TRACK 1: "Warehouse Chill" (70 BPM Warm Lo-Fi Felt Rhodes & Singing Melody)
+# ==============================================================================
 
 def generate_lofi_track() -> tuple[np.ndarray, int]:
-    rng = np.random.default_rng(101)
-    bpm = 68.0  # Deep relaxed groove (slower & calmer than 74 BPM)
+    rng = np.random.default_rng(303)
+    bpm = 70.0
     sr = SAMPLE_RATE
-    beat_dur = 60.0 / bpm
-    bar_dur = beat_dur * 4.0
     total_bars = 32
-    loop_samples = int(total_bars * bar_dur * sr)
-    tail_samples = int(4.5 * sr)
-    total_samples = loop_samples + tail_samples
+    loop_samples = smooth_fft_len(int(round(total_bars * (4.0 * 60.0 / bpm) * sr)))
+    bar_dur = (loop_samples / sr) / total_bars
+    beat_dur = bar_dur / 4.0
 
-    left = np.zeros(total_samples, dtype=np.float32)
-    right = np.zeros(total_samples, dtype=np.float32)
-    lead_l = np.zeros(total_samples, dtype=np.float32)
-    lead_r = np.zeros(total_samples, dtype=np.float32)
+    left = np.zeros(loop_samples, dtype=np.float64)
+    right = np.zeros(loop_samples, dtype=np.float64)
+    mel_l = np.zeros(loop_samples, dtype=np.float64)
+    mel_r = np.zeros(loop_samples, dtype=np.float64)
 
-    # 32-Bar Peaceful Nocturnal Lo-Fi Progression (with warm sub-octave upright bass roots 36-46!)
+    # Cozy, soothing C major / D Dorian / Fmaj7 chord loop (no jarring altered dominants!)
     chord_seq = [
-        # Part A (Bars 0-7): Quiet dusk in the warehouse
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([43, 55, 60, 62, 67], 43),  # G9sus4
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([45, 55, 60, 64, 67], 45),  # Am11
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([43, 55, 59, 62, 67], 43),  # G13sus4/G6
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([40, 52, 55, 59, 64], 40),  # Em7
+        # Part A (Bars 0-7): Cozy morning shift
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 57, 62], 43),  # G9sus4
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([45, 52, 57, 60], 45),  # Am7
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 59, 64], 43),  # G13
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([48, 55, 59, 62], 40),  # Cmaj9/E
 
-        # Part B (Bars 8-15): Warm lift & mellow chime dialogue
-        ([53, 57, 60, 64, 69], 41),  # Fmaj9
-        ([52, 55, 59, 62, 67], 40),  # Em9
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([43, 55, 60, 62, 67], 43),  # G9sus4
-        ([53, 57, 60, 64, 69], 41),  # Fmaj9
-        ([53, 56, 60, 63, 67], 41),  # Fm9 (nostalgic warm color)
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([45, 52, 57, 60, 64], 45),  # Am7
+        # Part B (Bars 8-15): Singing theme enters warmly
+        ([53, 57, 60, 64], 41),  # Fmaj7
+        ([52, 55, 59, 64], 40),  # Em7
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 57, 62], 43),  # G9sus4
+        ([53, 57, 60, 64], 41),  # Fmaj7
+        ([53, 56, 60, 65], 41),  # Fm6/maj7 warm wistful turn
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([45, 52, 57, 60], 45),  # Am7
 
-        # Part C (Bars 16-23): Lush mid-session flow
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([43, 55, 60, 62, 67], 43),  # G9sus4
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([45, 55, 60, 64, 67], 45),  # Am11
-        ([46, 53, 57, 60, 65], 46),  # Bbmaj7
-        ([53, 57, 60, 64, 67], 41),  # Fmaj9/G
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([43, 55, 59, 62, 67], 43),  # G6/9
+        # Part C (Bars 16-23): Gentle uplift
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 57, 62], 43),  # G9sus4
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([45, 52, 57, 60], 45),  # Am7
+        ([46, 53, 57, 60], 46),  # Bbmaj7
+        ([53, 57, 60, 64], 41),  # Fmaj7
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 59, 64], 43),  # G13
 
-        # Part D (Bars 24-31): Deep floating chill breather
-        ([53, 57, 60, 64, 69], 41),  # Fmaj9
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([50, 57, 60, 64, 69], 38),  # Dm9
-        ([46, 53, 57, 60, 65], 46),  # Bbmaj7
-        ([53, 57, 60, 64, 69], 41),  # Fmaj9
-        ([43, 55, 60, 62, 67], 43),  # G9sus4
-        ([48, 55, 59, 62, 67], 36),  # Cmaj9
-        ([45, 52, 57, 60, 64], 45),  # Am9 -> resolves smoothly to Dm9
+        # Part D (Bars 24-31): Peaceful breather (half-time space, beats drop smoothly at 24-27)
+        ([53, 57, 60, 64], 41),  # Fmaj7
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([50, 57, 60, 64], 38),  # Dm9
+        ([43, 53, 57, 62], 43),  # G9sus4
+        ([53, 57, 60, 64], 41),  # Fmaj7
+        ([43, 53, 59, 62], 43),  # G6
+        ([48, 55, 59, 64], 36),  # Cmaj7
+        ([45, 52, 57, 60], 45),  # Am7 -> resolves gently to Dm9
     ]
 
-    for bar_idx, (chord, bass_note) in enumerate(chord_seq):
-        start_t = bar_idx * bar_dur
-        start_idx = int(start_t * sr)
-        is_breather = (24 <= bar_idx <= 30) or (bar_idx <= 1)
+    for bar_idx, (chord, bass_midi) in enumerate(chord_seq):
+        bar_t = bar_idx * bar_dur
+        start_idx = int(round(bar_t * sr))
+        is_breather = (24 <= bar_idx <= 27)
 
-        # Warm Rhodes voicing + soft underlying pad swell
-        dur = bar_dur * (1.16 if is_breather else 1.04)
-        cl, cr = synth_warm_rhodes_chord(chord, dur, sr, rng=rng, strum_ms=30.0)
-        pl, pr = synth_warm_pad_chord(chord, dur, sr)
+        # Expressive main chord + occasional delicate off-beat chord touch
+        cl, cr = synth_felt_rhodes_chord(chord, bar_dur * 0.92, sr, rng=rng, strum_ms=26.0, amp=0.19)
+        add_circular_note(left, right, start_idx, cl, cr)
 
-        c_gain = 0.24 if is_breather else 0.28
-        p_gain = 0.20 if (24 <= bar_idx <= 31) else 0.14
-        e_cl = min(start_idx + len(cl), total_samples)
-        e_pl = min(start_idx + len(pl), total_samples)
-        left[start_idx:e_cl] += cl[:e_cl - start_idx] * c_gain
-        right[start_idx:e_cl] += cr[:e_cl - start_idx] * c_gain
-        left[start_idx:e_pl] += pl[:e_pl - start_idx] * p_gain
-        right[start_idx:e_pl] += pr[:e_pl - start_idx] * p_gain
+        if not is_breather and (bar_idx % 2 == 1):
+            sub_idx = int(round((bar_t + 2.5 * beat_dur) * sr))
+            cl2, cr2 = synth_felt_rhodes_chord(chord[1:], beat_dur * 1.25, sr, rng=rng, strum_ms=16.0, amp=0.075)
+            add_circular_note(left, right, sub_idx, cl2, cr2)
 
-        # Occasional gentle chord re-touch on beat 2.5 in Parts B/C for subtle groove
-        if not is_breather and (8 <= bar_idx <= 23) and (bar_idx % 2 == 1):
-            t2_idx = int((start_t + 2.5 * beat_dur) * sr)
-            cl2, cr2 = synth_warm_rhodes_chord(chord[1:], beat_dur * 1.6, sr, rng=rng, strum_ms=18.0)
-            e2 = min(t2_idx + len(cl2), total_samples)
-            left[t2_idx:e2] += cl2[:e2 - t2_idx] * 0.10
-            right[t2_idx:e2] += cr2[:e2 - t2_idx] * 0.10
+        # Warm upright bass groove (balanced level so Rhodes & melody lead smoothly)
+        bass_hits = [(0.0, 2.2)] if is_breather else [(0.0, 1.65), (2.5, 1.15)]
+        for b_off, b_beats in bass_hits:
+            b_idx = int(round((bar_t + b_off * beat_dur) * sr))
+            b_wave = synth_acoustic_upright_bass(bass_midi, b_beats * beat_dur, sr, amp=0.105 if b_off == 0.0 else 0.072)
+            add_circular_note(left, right, b_idx, b_wave)
 
-        # Warm rounded bass (restrained level, focused in audible 65-160 Hz range)
-        bass_hits = [(0.0, 2.8)] if is_breather else [(0.0, 1.85), (2.5, 1.35)]
-        for boff, bdur_b in bass_hits:
-            bt_start = int((start_t + boff * beat_dur) * sr)
-            b_wave = synth_round_upright_bass(bass_note, beat_dur * bdur_b, sr)
-            bend = min(bt_start + len(b_wave), total_samples)
-            att_b = 0.72 if boff == 0.0 else 0.48
-            left[bt_start:bend] += b_wave[:bend - bt_start] * att_b
-            right[bt_start:bend] += b_wave[:bend - bt_start] * att_b
+    # Feather-soft Lo-Fi Brushed Groove (plays gently right from Bar 0! Drops for calm breath at 24-27)
+    rim_brush = fft_band_filter(pink_noise(int(0.12 * sr), rng, sr), sr, hp_hz=550.0, lp_hz=1750.0, slope=2.0)
+    hat_brush = fft_band_filter(pink_noise(int(0.055 * sr), rng, sr), sr, hp_hz=2000.0, lp_hz=4500.0, slope=2.2)
 
-    # Ultra-soft damped felt percussion (Bars 2-23 only; intro 0-1 & breather 24-31 float beatlessly)
-    # Pre-build filtered pink brush textures so hi-hats/rims never sound like raw white-noise hiss
-    brush_rim_noise = fft_band_filter(pink_noise(int(0.18 * sr), rng, sr), sr, hp_hz=450.0, lp_hz=1750.0, slope=2.0)
-    brush_hat_noise = fft_band_filter(pink_noise(int(0.06 * sr), rng, sr), sr, hp_hz=1900.0, lp_hz=4400.0, slope=2.2)
+    for bar_idx in range(total_bars):
+        if 24 <= bar_idx <= 27:
+            continue  # 4-bar rhythmic breather only
+        bar_t = bar_idx * bar_dur
 
-    for bar_idx in range(2, 24):
-        bar_start = bar_idx * bar_dur
-
-        # Felt-damped soft kick (muted low wool, zero boxy thud)
+        # Pillowy muted wool kick on beat 0 & 2.5
         for k_beat, k_vel in [(0.0, 1.0), (2.5, 0.72)]:
-            kt = bar_start + k_beat * beat_dur + float(rng.uniform(-0.004, 0.005))
-            k_idx = int(kt * sr)
-            k_dur = 0.24
+            k_idx = int(round((bar_t + k_beat * beat_dur + float(rng.uniform(-0.003, 0.004))) * sr))
+            k_dur = 0.22
             k_len = int(k_dur * sr)
-            t_k = np.linspace(0.0, k_dur, k_len, endpoint=False, dtype=np.float32)
-            pitch = 62.0 * np.exp(-20.0 * t_k) + 42.0
-            phase = 2.0 * math.pi * np.cumsum(pitch) / sr
-            kwave = np.sin(phase) * np.minimum(1.0, t_k / 0.010) * np.exp(-12.5 * t_k) * 0.11 * k_vel
-            e_k = min(k_idx + k_len, total_samples)
-            left[k_idx:e_k] += kwave[:e_k - k_idx]
-            right[k_idx:e_k] += kwave[:e_k - k_idx]
+            tk = np.linspace(0.0, k_dur, k_len, endpoint=False, dtype=np.float64)
+            f_inst = 66.0 * np.exp(-22.0 * tk) + 43.0
+            # Analytic integral of 66*exp(-22*t) + 43:
+            ph_k = 2.0 * math.pi * ((66.0 / 22.0) * (1.0 - np.exp(-22.0 * tk)) + 43.0 * tk)
+            kwave = np.sin(ph_k) * np.minimum(1.0, tk / 0.008) * np.exp(-13.5 * tk) * 0.095 * k_vel
+            add_circular_note(left, right, k_idx, kwave)
 
-        # Soft brushed wood snare/rim (beats 1 & 3)
+        # Warm wooden finger-tap/rim + gentle brush (beats 1 & 3)
         for s_beat in [1.0, 3.0]:
-            st = bar_start + s_beat * beat_dur + float(rng.uniform(-0.003, 0.006))
-            s_idx = int(st * sr)
-            s_len = len(brush_rim_noise)
-            t_s = np.linspace(0.0, s_len / sr, s_len, endpoint=False, dtype=np.float32)
-            wood = np.sin(2.0 * math.pi * 290.0 * t_s) * np.minimum(1.0, t_s / 0.005) * np.exp(-38.0 * t_s) * 0.032
-            brush = brush_rim_noise * np.minimum(1.0, t_s / 0.012) * np.exp(-22.0 * t_s) * 0.022
-            swave = wood + brush
-            e_s = min(s_idx + s_len, total_samples)
-            left[s_idx:e_s] += swave[:e_s - s_idx] * 0.48
-            right[s_idx:e_s] += swave[:e_s - s_idx] * 0.52
+            s_idx = int(round((bar_t + s_beat * beat_dur + float(rng.uniform(-0.003, 0.004))) * sr))
+            s_len = len(rim_brush)
+            ts = np.linspace(0.0, s_len / sr, s_len, endpoint=False, dtype=np.float64)
+            wood = np.sin(2.0 * math.pi * 340.0 * ts) * np.minimum(1.0, ts / 0.004) * np.exp(-42.0 * ts) * 0.024
+            air = rim_brush * np.minimum(1.0, ts / 0.010) * np.exp(-24.0 * ts) * 0.015
+            add_circular_note(left, right, s_idx, wood + air, wood + air, 0.47, 0.53)
 
-        # Swung subtle ghost hats (quarter + swung 8th pockets, gently whispered)
+        # Soft swung whisper shaker on eighth-note subdivisions
         for h_step in range(8):
-            swing = 0.045 if (h_step % 2 == 1) else 0.0
-            ht = bar_start + (h_step * 0.5 + swing) * beat_dur + float(rng.uniform(-0.002, 0.004))
-            h_idx = int(ht * sr)
-            h_len = len(brush_hat_noise)
-            t_h = np.linspace(0.0, h_len / sr, h_len, endpoint=False, dtype=np.float32)
-            vol = 0.014 if (h_step % 2 == 0) else 0.008
-            hwave = brush_hat_noise * np.minimum(1.0, t_h / 0.006) * np.exp(-62.0 * t_h) * vol
-            e_h = min(h_idx + h_len, total_samples)
-            left[h_idx:e_h] += hwave[:e_h - h_idx] * 0.42
-            right[h_idx:e_h] += hwave[:e_h - h_idx] * 0.58
+            swing = 0.042 if (h_step % 2 == 1) else 0.0
+            h_idx = int(round((bar_t + (h_step * 0.5 + swing) * beat_dur + float(rng.uniform(-0.002, 0.003))) * sr))
+            h_len = len(hat_brush)
+            th = np.linspace(0.0, h_len / sr, h_len, endpoint=False, dtype=np.float64)
+            vol = 0.011 if (h_step % 2 == 0) else 0.0065
+            hwave = hat_brush * np.minimum(1.0, th / 0.005) * np.exp(-60.0 * th) * vol
+            add_circular_note(left, right, h_idx, hwave, hwave, 0.42, 0.58)
 
-    # Melodic Felt Bell Phrase with stereo dotted-8th tape echo
+    # Expressive, warm lyrical felt-piano melody (memorable, cozy, unhurried phrases with rest!)
     melody_notes = [
-        # Part A tail whisper
-        (6, 1.5, 1.8, 72), (6, 3.5, 1.5, 71), (7, 1.0, 2.5, 67),
-        # Part B theme
-        (8, 1.0, 2.0, 72), (8, 3.0, 1.5, 76),
-        (9, 1.5, 2.2, 74), (10, 0.5, 2.0, 72), (10, 3.0, 1.5, 69),
-        (11, 1.0, 3.0, 67),
-        (12, 1.5, 1.8, 69), (12, 3.5, 1.5, 72),
-        (13, 1.0, 2.2, 71), (14, 0.5, 2.5, 67), (15, 2.0, 2.0, 64),
-        # Part C variation
-        (16, 1.0, 2.0, 76), (16, 3.0, 1.5, 74),
-        (17, 1.0, 2.5, 72), (18, 1.5, 2.0, 71), (18, 3.5, 1.5, 69),
-        (19, 1.0, 3.0, 67),
-        (20, 1.0, 2.0, 69), (20, 3.0, 1.5, 72),
-        (21, 1.0, 2.5, 74), (22, 1.5, 2.5, 72), (23, 2.0, 2.2, 67),
-        # Part D peaceful closing bell echoes
-        (26, 1.0, 2.5, 72), (27, 2.0, 2.5, 69),
-        (29, 1.5, 3.0, 67), (30, 1.0, 3.2, 64),
+        # Intro gentle call (Bars 2-3)
+        (2, 0.5, 1.5, 67), (2, 2.5, 1.2, 69), (3, 0.0, 2.2, 72),
+        # Part B main gentle melody (Bars 8-15)
+        (8, 0.5, 1.5, 72), (8, 2.5, 1.2, 71), (9, 0.0, 2.4, 67),
+        (10, 0.5, 1.5, 69), (10, 2.5, 1.2, 72), (11, 0.0, 2.6, 71),
+        (12, 0.5, 1.5, 69), (12, 2.5, 1.2, 72), (13, 0.0, 2.2, 74),
+        (14, 0.5, 1.8, 72), (14, 2.5, 1.2, 69), (15, 0.0, 2.4, 67),
+        # Part C gentle lyrical dialogue (Bars 16-23)
+        (16, 0.5, 1.5, 76), (16, 2.5, 1.2, 74), (17, 0.0, 2.4, 72),
+        (18, 0.5, 1.5, 69), (18, 2.5, 1.2, 67), (19, 0.0, 2.4, 64),
+        (20, 0.5, 1.5, 69), (20, 2.5, 1.2, 72), (21, 0.0, 2.2, 74),
+        (22, 0.5, 1.8, 72), (22, 2.5, 1.2, 69), (23, 0.0, 2.5, 67),
+        # Breather sigh (Bars 26-30)
+        (26, 1.0, 2.5, 72), (28, 1.0, 2.5, 69), (30, 0.5, 2.8, 67),
     ]
-    for bar_num, beat_num, dur_beats, midi_note in melody_notes:
-        n_t = (bar_num * 4.0 + beat_num) * beat_dur
-        n_idx = int(n_t * sr)
-        mwave = synth_felt_bell_note(midi_note, dur_beats * beat_dur, sr)
-        pan = 0.54 + 0.14 * math.sin(bar_num * 1.1)
-        e_n = min(n_idx + len(mwave), total_samples)
-        lead_l[n_idx:e_n] += mwave[:e_n - n_idx] * (1.0 - pan)
-        lead_r[n_idx:e_n] += mwave[:e_n - n_idx] * pan
+    for b_num, beat_num, d_beats, m_midi in melody_notes:
+        n_idx = int(round((b_num * 4.0 + beat_num) * beat_dur * sr))
+        m_wave = synth_felt_piano_note(m_midi, d_beats * beat_dur, sr, amp=0.11, decay_tau=1.20)
+        pan = 0.50 + 0.22 * math.sin(b_num * 0.9)
+        add_circular_note(mel_l, mel_r, n_idx, m_wave, m_wave, 1.0 - pan, pan)
 
-    # Dotted-8th stereo ping-pong tape delay on lead melody ONLY
-    del_l, del_r = apply_stereo_ping_pong_delay(lead_l, lead_r, delay_sec=0.75 * beat_dur, feedback=0.40, wet=0.46, damp_hz=1700.0, sr=sr)
-    left += lead_l + del_l
-    right += lead_r + del_r
+    del_l, del_r = apply_circular_echo(mel_l, mel_r, delay_sec=0.75 * beat_dur, feedback=0.35, wet=0.32, damp_hz=1700.0, sr=sr)
+    left += mel_l + del_l
+    right += mel_r + del_r
 
-    # Gentle pink-filtered vintage vinyl floor + rare warm dust micro-pop
-    vinyl_bed = fft_band_filter(pink_noise(total_samples, rng, sr), sr, hp_hz=260.0, lp_hz=1900.0, slope=2.0) * 0.0022
-    left += vinyl_bed
-    right += np.roll(vinyl_bed, int(0.011 * sr))
+    # Subtle vinyl ambiance floor (-52 dB pink warmth, zero static hiss)
+    vinyl = fft_band_filter(pink_noise(loop_samples, rng, sr), sr, hp_hz=280.0, lp_hz=1600.0, slope=2.0) * 0.0009
+    left += vinyl
+    right += np.roll(vinyl, int(0.013 * sr))
 
-    # Velvet Hall Reverb + Seamless Wrap + Chill Mastering
-    rev_l, rev_r = apply_lush_stereo_reverb(left, right, wet_mix=0.30, decay_sec=2.5, damp_hz=3100.0, sr=sr, seed=42)
-    stereo = np.vstack([rev_l, rev_r])
-    looped = make_seamless_loop(stereo, loop_samples, tail_samples)
-    return master_chill_stereo(looped, target_rms_db=-19.5, lp_cutoff=5200.0, sr=sr), sr
+    # Clean noise-free Schroeder Velvet Hall Reverb & Chill Mastering
+    rev_l, rev_r = apply_schroeder_hall_reverb(left, right, rt60_sec=1.35, damp_hz=2500.0, wet_mix=0.20, sr=sr)
+    return master_calm_stereo(np.vstack([rev_l, rev_r]), target_rms_db=-22.0, lp_cutoff=4800.0, sr=sr), sr
 
 
 # ==============================================================================
-# TRACK 2: "Industrial Pulse" (72 BPM Deep Chilling Ambient Twilight Soundscape)
+# TRACK 2: "Industrial Pulse" (66 BPM Tranquil Felt Piano & Atmospheric Hall)
 # ==============================================================================
 
-def synth_glass_pad_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE) -> tuple[np.ndarray, np.ndarray]:
-    """Deep drifting ambient pad with gentle analog chorus detune and slow filter breath."""
+def synth_soft_cushion_pad(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE, amp: float = 0.060) -> tuple[np.ndarray, np.ndarray]:
+    """Subtle, warm breath-pad supporting piano notes without droning or 440Hz harshness."""
     n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
-    attack = np.minimum(1.0, t / 1.9)
-    release = np.minimum(1.0, (duration_sec - t) / 2.1)
-    env = np.sin(0.5 * math.pi * attack) * np.sin(0.5 * math.pi * release)
+    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
+    atk = np.minimum(1.0, t / 1.4)
+    rel = np.minimum(1.0, (duration_sec - t) / 1.6)
+    env = np.sin(0.5 * math.pi * atk) * np.sin(0.5 * math.pi * rel)
 
-    p_l = np.zeros(n_samples, dtype=np.float32)
-    p_r = np.zeros(n_samples, dtype=np.float32)
-
-    for i, midi_val in enumerate(chord_midi[1:]):  # Skip low sub root here (layered cleanly below)
+    p_l = np.zeros(n_samples, dtype=np.float64)
+    p_r = np.zeros(n_samples, dtype=np.float64)
+    for i, midi_val in enumerate(chord_midi[1:4]):
         freq = midi_to_freq(midi_val)
-        breath = 0.55 + 0.45 * np.sin(2.0 * math.pi * (0.11 + 0.02 * i) * t + i * 0.7)
-        w1 = np.sin(2.0 * math.pi * (freq * 0.9985) * t)
-        w2 = np.sin(2.0 * math.pi * (freq * 1.0015) * t + 0.8)
-        w3 = 0.28 * np.sin(2.0 * math.pi * freq * 2.0 * t) * breath
-        note = 0.5 * (w1 + w2) + w3
-
-        pan = 0.5 + 0.34 * math.sin(i * 1.8)
-        p_l += note * (1.0 - pan)
-        p_r += note * pan
-
-    return (p_l * env * 0.085).astype(np.float32), (p_r * env * 0.085).astype(np.float32)
-
-
-def synth_kalimba_drop(midi_val: float, duration_sec: float = 2.4, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Delicate water-drop kalimba / glass marimba tone with warm mellow decay."""
-    n_samples = int(duration_sec * sr)
-    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float32)
-    freq = midi_to_freq(midi_val)
-    attack = np.minimum(1.0, t / 0.016)
-    release = np.minimum(1.0, (duration_sec - t) / 0.12)
-    env = attack * release * np.exp(-t / 0.85)
-    w = (
-        np.sin(2.0 * math.pi * freq * t)
-        + 0.22 * np.sin(2.0 * math.pi * 2.0 * freq * t) * np.exp(-t / 0.45)
-        + 0.07 * np.sin(2.0 * math.pi * 3.0 * freq * t) * np.exp(-t / 0.14)
-    )
-    return (w * env * 0.068).astype(np.float32)
+        w = np.sin(2.0 * math.pi * freq * t) + 0.18 * np.sin(2.0 * math.pi * freq * 2.0 * t)
+        pan = 0.5 + 0.24 * math.sin(i * 1.9)
+        p_l += w * (1.0 - pan)
+        p_r += w * pan
+    return p_l * env * amp, p_r * env * amp
 
 
 def generate_industrial_track() -> tuple[np.ndarray, int]:
-    rng = np.random.default_rng(202)
-    bpm = 72.0  # Deep unhurried ambient pulse (replaces brisk 80 BPM clock ticks)
+    bpm = 66.0  # Deep meditative ambient pulse
     sr = SAMPLE_RATE
-    beat_dur = 60.0 / bpm
-    bar_dur = beat_dur * 4.0
     total_bars = 32
-    loop_samples = int(total_bars * bar_dur * sr)
-    tail_samples = int(5.0 * sr)
-    total_samples = loop_samples + tail_samples
+    loop_samples = smooth_fft_len(int(round(total_bars * (4.0 * 60.0 / bpm) * sr)))
+    bar_dur = (loop_samples / sr) / total_bars
+    beat_dur = bar_dur / 4.0
 
-    left = np.zeros(total_samples, dtype=np.float32)
-    right = np.zeros(total_samples, dtype=np.float32)
-    drop_l = np.zeros(total_samples, dtype=np.float32)
-    drop_r = np.zeros(total_samples, dtype=np.float32)
+    left = np.zeros(loop_samples, dtype=np.float64)
+    right = np.zeros(loop_samples, dtype=np.float64)
+    piano_l = np.zeros(loop_samples, dtype=np.float64)
+    piano_r = np.zeros(loop_samples, dtype=np.float64)
 
-    # 16 2-Bar Hypnotic E Dorian / Gmaj9 Twilight Voicings (spaced cleanly in warm mids)
+    # Soothing E minor / G major / Cmaj7 contemplative chords (2 bars each)
     ambient_chords = [
-        [40, 52, 55, 59, 62, 66],  # Em9
-        [36, 48, 55, 59, 62, 67],  # Cmaj9
-        [43, 55, 59, 62, 66, 69],  # Gmaj9
-        [47, 54, 57, 62, 66, 69],  # Bm7sus4
-        [45, 52, 57, 60, 64, 67],  # Am9
-        [38, 50, 57, 60, 64, 66],  # D9sus
-        [43, 55, 59, 62, 66, 69],  # Gmaj9
-        [47, 54, 59, 62, 66, 69],  # Bm11
-        # Part 2
-        [36, 48, 55, 59, 62, 67],  # Cmaj9
-        [38, 50, 57, 62, 64, 69],  # D6/9
-        [40, 52, 55, 59, 62, 66],  # Em9
-        [47, 54, 57, 62, 66, 69],  # Bm11
-        [36, 48, 55, 59, 62, 67],  # Cmaj9
-        [45, 52, 57, 60, 64, 67],  # Am9
-        [38, 50, 57, 60, 64, 66],  # D9sus
-        [40, 52, 55, 59, 62, 66],  # Em9
+        [40, 55, 59, 62, 66],  # Em9
+        [36, 52, 55, 59, 62],  # Cmaj9
+        [43, 55, 59, 62, 66],  # Gmaj7
+        [47, 54, 57, 62, 66],  # Bm7sus4
+        [45, 52, 57, 60, 64],  # Am7
+        [38, 50, 57, 60, 64],  # D9sus
+        [43, 55, 59, 62, 66],  # Gmaj7
+        [47, 54, 57, 62, 66],  # Bm7sus4
+        [36, 52, 55, 59, 62],  # Cmaj9
+        [38, 50, 57, 62, 66],  # D6/9
+        [40, 55, 59, 62, 66],  # Em9
+        [47, 54, 57, 62, 66],  # Bm7sus4
+        [36, 52, 55, 59, 62],  # Cmaj9
+        [45, 52, 57, 60, 64],  # Am7
+        [38, 50, 57, 60, 64],  # D9sus
+        [40, 55, 59, 62, 66],  # Em9
     ]
 
-    for chord_idx, chord_midi in enumerate(ambient_chords):
-        t_start = (chord_idx * 2) * bar_dur
-        start_idx = int(t_start * sr)
-        dur = bar_dur * 2.35  # Generous crossfade overlap between pad changes
-        pl, pr = synth_glass_pad_chord(chord_midi, dur, sr)
-        end_idx = min(start_idx + len(pl), total_samples)
-        left[start_idx:end_idx] += pl[:end_idx - start_idx]
-        right[start_idx:end_idx] += pr[:end_idx - start_idx]
+    for c_idx, chord in enumerate(ambient_chords):
+        bar_t = (c_idx * 2) * bar_dur
+        start_idx = int(round(bar_t * sr))
+        # Quiet warm cushion pad underneath (leaves room for piano notes to sparkle)
+        pl, pr = synth_soft_cushion_pad(chord, bar_dur * 2.15, sr, amp=0.052)
+        add_circular_note(left, right, start_idx, pl, pr)
 
-        # Warm rounded sub-root drone (deep 60-95Hz sub cushion + soft octave anchor)
-        root_midi = chord_midi[0]
-        sub_dur = bar_dur * 2.15
-        s_len = int(sub_dur * sr)
-        ts = np.linspace(0.0, sub_dur, s_len, endpoint=False, dtype=np.float32)
-        s_env = np.minimum(1.0, ts / 0.85) * np.minimum(1.0, (sub_dur - ts) / 0.95)
-        f_lo = midi_to_freq(root_midi)
-        f_hi = f_lo * 2.0
-        drone = (0.72 * np.sin(2.0 * math.pi * f_lo * ts) + 0.42 * np.sin(2.0 * math.pi * f_hi * ts)) * s_env * 0.115
-        e_sub = min(start_idx + s_len, total_samples)
-        left[start_idx:e_sub] += drone[:e_sub - start_idx]
-        right[start_idx:e_sub] += drone[:e_sub - start_idx]
+        # Warm round upright sub root pulse
+        root = synth_acoustic_upright_bass(chord[0], bar_dur * 1.85, sr, amp=0.115)
+        add_circular_note(left, right, start_idx, root)
 
-    # Delicate Kalimba / Glass Arpeggio Motifs (no harsh 1200 Hz clock ticks!)
-    # Sparse meditative phrasing + calm silence bars (intro 0, breather 16, 28-31)
-    melodic_pool = [67, 71, 74, 76, 78, 79, 83, 86]  # G4, B4, D5, E5, F#5, G5, B5, D6
-    drop_patterns = [
-        [(0.0, 0), (1.5, 2), (3.0, 3)],
-        [(0.5, 4), (2.5, 1)],
-        [(0.0, 3), (1.5, 5), (2.5, 2)],
-        [(1.0, 6), (3.0, 4)],
-    ]
-    for bar in range(total_bars):
-        if bar in (0, 15, 16, 28, 29, 30, 31):
-            continue  # Intentional calm breathing pockets
-        pat = drop_patterns[bar % len(drop_patterns)]
-        for beat_off, scale_offset in pat:
-            k_t = (bar * bar_dur) + (beat_off * beat_dur)
-            k_idx = int(k_t * sr)
-            note_midi = melodic_pool[(bar * 2 + scale_offset) % len(melodic_pool)]
-            kwave = synth_kalimba_drop(note_midi, 2.2, sr)
-            pan = 0.5 + 0.32 * math.sin((bar + beat_off) * 1.45)
-            e_k = min(k_idx + len(kwave), total_samples)
-            drop_l[k_idx:e_k] += kwave[:e_k - k_idx] * (1.0 - pan)
-            drop_r[k_idx:e_k] += kwave[:e_k - k_idx] * pan
+        # Gentle broken felt-piano chord arpeggio across Bar 1 of each 2-bar pair
+        arp_beats = [0.0, 1.0, 2.0, 3.0]
+        for n_i, arp_b in enumerate(arp_beats):
+            note_midi = chord[1 + (n_i % (len(chord) - 1))]
+            if n_i == 3 and (c_idx % 2 == 0):
+                note_midi += 12  # Delicate octave lift on even cycles
+            a_idx = int(round((bar_t + arp_b * beat_dur) * sr))
+            p_wave = synth_felt_piano_note(note_midi, beat_dur * 2.2, sr, amp=0.075 if n_i == 0 else 0.062, decay_tau=1.55)
+            pan = 0.5 + 0.22 * math.sin(n_i * 1.3 + c_idx)
+            add_circular_note(piano_l, piano_r, a_idx, p_wave, p_wave, 1.0 - pan, pan)
 
-    # Dotted-quarter stereo delay on glass kalimba drops
-    del_l, del_r = apply_stereo_ping_pong_delay(drop_l, drop_r, delay_sec=1.5 * beat_dur, feedback=0.45, wet=0.52, damp_hz=1850.0, sr=sr)
-    left += drop_l + del_l
-    right += drop_r + del_r
+        # Bar 2 breathing answer notes (sparse calm piano phrasing)
+        if c_idx % 2 == 1:
+            n_b = int(round((bar_t + (4.0 + 1.5) * beat_dur) * sr))
+            p_ans1 = synth_felt_piano_note(chord[-1] + 12, beat_dur * 2.4, sr, amp=0.060, decay_tau=1.65)
+            add_circular_note(piano_l, piano_r, n_b, p_ans1, p_ans1, 0.38, 0.62)
+            n_b2 = int(round((bar_t + (4.0 + 3.0) * beat_dur) * sr))
+            p_ans2 = synth_felt_piano_note(chord[2] + 12, beat_dur * 2.0, sr, amp=0.048, decay_tau=1.45)
+            add_circular_note(piano_l, piano_r, n_b2, p_ans2, p_ans2, 0.62, 0.38)
 
-    # Subtle, ultra-soft damped sub-pulse heartbeat (felt warmly on beat 0 of mid bars only, NO 1200 Hz ticks)
-    for bar in range(4, 28):
-        if bar in (15, 16):
+    # Gentle stereo echo on felt piano ONLY (no 1200 Hz clock ticks!)
+    del_l, del_r = apply_circular_echo(piano_l, piano_r, delay_sec=1.5 * beat_dur, feedback=0.38, wet=0.36, damp_hz=1800.0, sr=sr)
+    left += piano_l + del_l
+    right += piano_r + del_r
+
+    # Faint, pillowy heartbeat pulse only in mid-section (Bars 6-24), ultra soft wool thud
+    for bar in range(6, 24):
+        if bar in (14, 15):
             continue
-        for p_beat, p_vel in [(0.0, 1.0), (2.0, 0.55)]:
-            pt = (bar * bar_dur) + (p_beat * beat_dur)
-            p_idx = int(pt * sr)
-            p_len = int(0.32 * sr)
-            tp = np.linspace(0.0, 0.32, p_len, endpoint=False, dtype=np.float32)
-            # Soft warm wool pulse around 56 Hz decaying gently
-            pulse = np.sin(2.0 * math.pi * (60.0 * np.exp(-8.0 * tp) + 46.0) * tp) * np.minimum(1.0, tp / 0.028) * np.exp(-9.5 * tp) * 0.045 * p_vel
-            e_p = min(p_idx + p_len, total_samples)
-            left[p_idx:e_p] += pulse[:e_p - p_idx]
-            right[p_idx:e_p] += pulse[:e_p - p_idx]
+        p_idx = int(round((bar * bar_dur) * sr))
+        tp = np.linspace(0.0, 0.26, int(0.26 * sr), endpoint=False, dtype=np.float64)
+        ph_p = 2.0 * math.pi * ((14.0 / 12.0) * (1.0 - np.exp(-12.0 * tp)) + 48.0 * tp)
+        pulse = np.sin(ph_p) * np.minimum(1.0, tp / 0.024) * np.exp(-11.0 * tp) * 0.042
+        add_circular_note(left, right, p_idx, pulse)
 
-    # Deep Twilight Hall Reverb + Seamless Wrap + Calm Mastering
-    rev_l, rev_r = apply_lush_stereo_reverb(left, right, wet_mix=0.38, decay_sec=3.1, damp_hz=3300.0, sr=sr, seed=84)
-    stereo = np.vstack([rev_l, rev_r])
-    looped = make_seamless_loop(stereo, loop_samples, tail_samples)
-    return master_chill_stereo(looped, target_rms_db=-19.8, lp_cutoff=5600.0, sr=sr), sr
+    # Clean noise-free Schroeder Twilight Hall Reverb & Tranquil Mastering
+    rev_l, rev_r = apply_schroeder_hall_reverb(left, right, rt60_sec=1.95, damp_hz=2600.0, wet_mix=0.26, sr=sr)
+    return master_calm_stereo(np.vstack([rev_l, rev_r]), target_rms_db=-22.5, lp_cutoff=5000.0, sr=sr), sr
 
 
 def export_audio_to_ogg(stereo_data: np.ndarray, sr: int, base_filename: str) -> None:
@@ -693,12 +567,7 @@ def export_audio_to_ogg(stereo_data: np.ndarray, sr: int, base_filename: str) ->
         wf.setframerate(sr)
         wf.writeframes(interleaved.tobytes())
 
-    # Transparent Ogg Vorbis encode (-q:a 6 preserves lush reverb tails cleanly; mastering done in Python)
-    cmd = [
-        "ffmpeg", "-y", "-i", wav_path,
-        "-c:a", "libvorbis", "-q:a", "6",
-        ogg_path
-    ]
+    cmd = ["ffmpeg", "-y", "-i", wav_path, "-c:a", "libvorbis", "-q:a", "6", ogg_path]
     subprocess.run(cmd, check=True)
     if os.path.exists(wav_path):
         os.remove(wav_path)
@@ -707,11 +576,11 @@ def export_audio_to_ogg(stereo_data: np.ndarray, sr: int, base_filename: str) ->
 
 
 if __name__ == "__main__":
-    print("Generating Remastered 'Warehouse Chill' (68 BPM Deep Lo-Fi Rhodes & Velvet Hall)...")
+    print("Rendering float64 Studio-Clean 'Warehouse Chill'...")
     lofi_audio, sr = generate_lofi_track()
     export_audio_to_ogg(lofi_audio, sr, "bgm_lofi_shift")
 
-    print("Generating Remastered 'Industrial Pulse' (72 BPM Deep Chilling Ambient Soundscape)...")
+    print("Rendering float64 Studio-Clean 'Industrial Pulse'...")
     ind_audio, sr = generate_industrial_track()
     export_audio_to_ogg(ind_audio, sr, "bgm_industrial_pulse")
-    print("All BGM tracks rendered cleanly!")
+    print("Done!")
