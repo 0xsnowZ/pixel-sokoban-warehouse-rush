@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#/usr/bin/env python3
 """
 Pixel Porter - Studio-Clean Chill & Ambient BGM Generator (float64 DSP)
 Generates 2 deeply calm, clear, non-fatiguing, seamlessly looping soundtracks:
@@ -204,55 +204,59 @@ def add_circular_note(buf_l: np.ndarray, buf_r: np.ndarray, start_idx: int, wave
 # ACOUSTIC INSTRUMENT SYNTHESIS (100% float64 Analytic Phase — Zero Grit)
 # ==============================================================================
 
-def synth_felt_rhodes_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE, rng: np.random.Generator | None = None, strum_ms: float = 24.0, amp: float = 0.18) -> tuple[np.ndarray, np.ndarray]:
-    """Warm felt electric piano chord that decays gently and breathes naturally (never drones)."""
+def synth_felt_rhodes_chord(chord_midi: list[int], duration_sec: float, sr: int = SAMPLE_RATE, rng: np.random.Generator | None = None, strum_ms: float = 24.0, amp: float = 0.14) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Ultra-clean acoustic felt electric-piano chord (zero tanh intermodulation fuzz, zero pitch wobble, zero metallic tine spike).
+    """
     n_samples = int(duration_sec * sr)
     t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
     chord_l = np.zeros(n_samples, dtype=np.float64)
     chord_r = np.zeros(n_samples, dtype=np.float64)
-
-    # Smooth analytic vibrato/wow integral: sin(2*pi*f*t + mod_index * sin(2*pi*w_f*t))
-    wow_f = 0.30
-    wow_phase_offset = 0.0 if rng is None else float(rng.uniform(0.0, 2.0 * math.pi))
-    fade_out = np.minimum(1.0, (duration_sec - t) / 0.18)
-
-    # Natural stereo auto-pan tremolo (gentle 2.4 Hz)
-    trem_l = 1.0 + 0.06 * np.sin(2.0 * math.pi * 2.4 * t)
-    trem_r = 1.0 + 0.06 * np.sin(2.0 * math.pi * 2.4 * t + 0.5 * math.pi)
+    fade_out = np.minimum(1.0, (duration_sec - t) / 0.20)
 
     for i, midi_val in enumerate(chord_midi):
-        delay_sec = i * (strum_ms / 1000.0) + (0.0 if rng is None else float(rng.uniform(0.0, 0.005)))
+        delay_sec = i * (strum_ms / 1000.0) + (0.0 if rng is None else float(rng.uniform(0.0, 0.004)))
         s_idx = int(delay_sec * sr)
         if s_idx >= n_samples:
             continue
 
         tn = t[:n_samples - s_idx]
         freq = midi_to_freq(midi_val)
-        # Analytic phase integration (float64 exact!)
-        mod = (0.0009 * freq / wow_f) * (np.sin(2.0 * math.pi * wow_f * tn + wow_phase_offset) - math.sin(wow_phase_offset))
-        ph = 2.0 * math.pi * freq * tn + mod
+        ph = 2.0 * math.pi * freq * tn
 
         atk = np.minimum(1.0, tn / 0.018)
-        # Smooth organic piano decay: ~1.5s natural fade so notes clear space before next chord!
-        env1 = atk * np.exp(-tn / 1.55)
-        env2 = atk * np.exp(-tn / 0.72)
-        env3 = atk * np.exp(-tn / 0.32)
-        env_tine = np.minimum(1.0, tn / 0.006) * np.exp(-tn / 0.032)
+        env1 = atk * np.exp(-tn / 1.65)
+        env2 = atk * np.exp(-tn / 0.78)
+        env3 = atk * np.exp(-tn / 0.34)
 
+        # Pure harmonic warmth (crystal-clear electric piano tines without distortion or wobble)
         h1 = np.sin(ph) * env1
-        h2 = 0.24 * np.sin(2.0 * ph) * env2
-        h3 = 0.06 * np.sin(3.0 * ph) * env3
-        tine = 0.025 * np.sin(6.05 * ph) * env_tine
+        h2 = 0.22 * np.sin(2.0 * ph) * env2
+        h3 = 0.05 * np.sin(3.0 * ph) * env3
 
-        vel = 1.0 - 0.07 * i
-        note = (h1 + h2 + h3 + tine) * vel * fade_out[s_idx:]
-        pan = 0.5 + 0.20 * math.sin(i * 1.4)
+        vel = 1.0 - 0.08 * i
+        note = (h1 + h2 + h3) * vel * fade_out[s_idx:]
+        pan = 0.5 + 0.18 * math.sin(i * 1.4)
         chord_l[s_idx:] += note * (1.0 - pan)
         chord_r[s_idx:] += note * pan
 
-    chord_l = np.tanh(chord_l * 0.75) * trem_l * amp
-    chord_r = np.tanh(chord_r * 0.75) * trem_r * amp
-    return chord_l, chord_r
+    return chord_l * amp, chord_r * amp
+
+
+def synth_warm_nylon_pluck(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE, amp: float = 0.065) -> np.ndarray:
+    """Clean muted warm acoustic guitar / soft plucked accompaniment note."""
+    n_samples = int(duration_sec * sr)
+    t = np.linspace(0.0, duration_sec, n_samples, endpoint=False, dtype=np.float64)
+    freq = midi_to_freq(midi_val)
+    atk = np.minimum(1.0, t / 0.012)
+    rel = np.minimum(1.0, (duration_sec - t) / 0.14)
+    ph = 2.0 * math.pi * freq * t
+    w = (
+        np.sin(ph) * np.exp(-t / 0.85)
+        + 0.30 * np.sin(2.0 * ph) * np.exp(-t / 0.42)
+        + 0.08 * np.sin(3.0 * ph) * np.exp(-t / 0.18)
+    )
+    return w * atk * rel * amp
 
 
 def synth_felt_piano_note(midi_val: float, duration_sec: float, sr: int = SAMPLE_RATE, amp: float = 0.09, decay_tau: float = 1.25) -> np.ndarray:
@@ -352,66 +356,56 @@ def generate_lofi_track() -> tuple[np.ndarray, int]:
         start_idx = int(round(bar_t * sr))
         is_breather = (24 <= bar_idx <= 27)
 
-        # Expressive main chord + occasional delicate off-beat chord touch
-        cl, cr = synth_felt_rhodes_chord(chord, bar_dur * 0.92, sr, rng=rng, strum_ms=26.0, amp=0.19)
+        # Clean warm electric piano chord + light nylon acoustic arpeggio texture (no fuzz/wobble)
+        cl, cr = synth_felt_rhodes_chord(chord, bar_dur * 0.96, sr, rng=rng, strum_ms=26.0, amp=0.145)
         add_circular_note(left, right, start_idx, cl, cr)
 
-        if not is_breather and (bar_idx % 2 == 1):
-            sub_idx = int(round((bar_t + 2.5 * beat_dur) * sr))
-            cl2, cr2 = synth_felt_rhodes_chord(chord[1:], beat_dur * 1.25, sr, rng=rng, strum_ms=16.0, amp=0.075)
-            add_circular_note(left, right, sub_idx, cl2, cr2)
+        # Gentle acoustic fingerpick counter-notes on beats 1.5 & 3.0 for warm flowing lofi sway
+        for p_beat, note_idx in [(1.5, 1), (3.0, 2)]:
+            p_idx = int(round((bar_t + p_beat * beat_dur) * sr))
+            p_wave = synth_warm_nylon_pluck(chord[note_idx], beat_dur * 1.6, sr, amp=0.052)
+            p_pan = 0.36 if note_idx == 1 else 0.64
+            add_circular_note(left, right, p_idx, p_wave, p_wave, 1.0 - p_pan, p_pan)
 
-        # Warm upright bass groove (balanced level so Rhodes & melody lead smoothly)
+        # Smooth round acoustic upright bass (clean mono warmth)
         bass_hits = [(0.0, 2.2)] if is_breather else [(0.0, 1.65), (2.5, 1.15)]
         for b_off, b_beats in bass_hits:
             b_idx = int(round((bar_t + b_off * beat_dur) * sr))
-            b_wave = synth_acoustic_upright_bass(bass_midi, b_beats * beat_dur, sr, amp=0.105 if b_off == 0.0 else 0.072)
+            b_wave = synth_acoustic_upright_bass(bass_midi, b_beats * beat_dur, sr, amp=0.095 if b_off == 0.0 else 0.065)
             add_circular_note(left, right, b_idx, b_wave)
 
-    # Feather-soft Lo-Fi Brushed Groove (plays gently right from Bar 0! Drops for calm breath at 24-27)
-    rim_brush = fft_band_filter(pink_noise(int(0.12 * sr), rng, sr), sr, hp_hz=550.0, lp_hz=1750.0, slope=2.0)
-    hat_brush = fft_band_filter(pink_noise(int(0.055 * sr), rng, sr), sr, hp_hz=2000.0, lp_hz=4500.0, slope=2.2)
-
-    for bar_idx in range(total_bars):
+    # Pure Tonal Pillowy Beat (zero pink-noise static hi-hats / snare hiss! Crisp, ultra-gentle pulse)
+    # Soft intro bars 0-1 & breather 24-27 stay beatless for effortless calm breathing
+    for bar_idx in range(2, total_bars):
         if 24 <= bar_idx <= 27:
-            continue  # 4-bar rhythmic breather only
+            continue
         bar_t = bar_idx * bar_dur
 
-        # Pillowy muted wool kick on beat 0 & 2.5
-        for k_beat, k_vel in [(0.0, 1.0), (2.5, 0.72)]:
-            k_idx = int(round((bar_t + k_beat * beat_dur + float(rng.uniform(-0.003, 0.004))) * sr))
+        # Whisper-soft muffled wool kick on beats 0.0 & 2.5
+        for k_beat, k_vel in [(0.0, 1.0), (2.5, 0.70)]:
+            k_idx = int(round((bar_t + k_beat * beat_dur + float(rng.uniform(-0.002, 0.003))) * sr))
             k_dur = 0.22
             k_len = int(k_dur * sr)
             tk = np.linspace(0.0, k_dur, k_len, endpoint=False, dtype=np.float64)
-            f_inst = 66.0 * np.exp(-22.0 * tk) + 43.0
-            # Analytic integral of 66*exp(-22*t) + 43:
-            ph_k = 2.0 * math.pi * ((66.0 / 22.0) * (1.0 - np.exp(-22.0 * tk)) + 43.0 * tk)
-            kwave = np.sin(ph_k) * np.minimum(1.0, tk / 0.008) * np.exp(-13.5 * tk) * 0.095 * k_vel
+            ph_k = 2.0 * math.pi * ((16.0 / 20.0) * (1.0 - np.exp(-20.0 * tk)) + 44.0 * tk)
+            kwave = np.sin(ph_k) * np.minimum(1.0, tk / 0.014) * np.exp(-13.0 * tk) * 0.052 * k_vel
             add_circular_note(left, right, k_idx, kwave)
 
-        # Warm wooden finger-tap/rim + gentle brush (beats 1 & 3)
+        # Ultra-gentle muted warm wood tap (pure woody pitch envelope, zero white/pink hiss!) on beats 1 & 3
         for s_beat in [1.0, 3.0]:
-            s_idx = int(round((bar_t + s_beat * beat_dur + float(rng.uniform(-0.003, 0.004))) * sr))
-            s_len = len(rim_brush)
-            ts = np.linspace(0.0, s_len / sr, s_len, endpoint=False, dtype=np.float64)
-            wood = np.sin(2.0 * math.pi * 340.0 * ts) * np.minimum(1.0, ts / 0.004) * np.exp(-42.0 * ts) * 0.024
-            air = rim_brush * np.minimum(1.0, ts / 0.010) * np.exp(-24.0 * ts) * 0.015
-            add_circular_note(left, right, s_idx, wood + air, wood + air, 0.47, 0.53)
+            s_idx = int(round((bar_t + s_beat * beat_dur + float(rng.uniform(-0.002, 0.003))) * sr))
+            s_dur = 0.055
+            s_len = int(s_dur * sr)
+            ts = np.linspace(0.0, s_dur, s_len, endpoint=False, dtype=np.float64)
+            ph_w = 2.0 * math.pi * ((80.0 / 48.0) * (1.0 - np.exp(-48.0 * ts)) + 165.0 * ts)
+            wood_tap = np.sin(ph_w) * np.minimum(1.0, ts / 0.006) * np.exp(-45.0 * ts) * 0.022
+            add_circular_note(left, right, s_idx, wood_tap, wood_tap, 0.46, 0.54)
 
-        # Soft swung whisper shaker on eighth-note subdivisions
-        for h_step in range(8):
-            swing = 0.042 if (h_step % 2 == 1) else 0.0
-            h_idx = int(round((bar_t + (h_step * 0.5 + swing) * beat_dur + float(rng.uniform(-0.002, 0.003))) * sr))
-            h_len = len(hat_brush)
-            th = np.linspace(0.0, h_len / sr, h_len, endpoint=False, dtype=np.float64)
-            vol = 0.011 if (h_step % 2 == 0) else 0.0065
-            hwave = hat_brush * np.minimum(1.0, th / 0.005) * np.exp(-60.0 * th) * vol
-            add_circular_note(left, right, h_idx, hwave, hwave, 0.42, 0.58)
-
-    # Expressive, warm lyrical felt-piano melody (memorable, cozy, unhurried phrases with rest!)
+    # Expressive, warm lyrical felt-piano melody (calm, memorable, zero hiss)
     melody_notes = [
-        # Intro gentle call (Bars 2-3)
-        (2, 0.5, 1.5, 67), (2, 2.5, 1.2, 69), (3, 0.0, 2.2, 72),
+        # Intro gentle call (Bars 0-3)
+        (0, 1.5, 1.8, 69), (1, 0.5, 2.2, 67),
+        (2, 0.5, 1.5, 67), (2, 2.5, 1.2, 69), (3, 0.0, 2.4, 72),
         # Part B main gentle melody (Bars 8-15)
         (8, 0.5, 1.5, 72), (8, 2.5, 1.2, 71), (9, 0.0, 2.4, 67),
         (10, 0.5, 1.5, 69), (10, 2.5, 1.2, 72), (11, 0.0, 2.6, 71),
@@ -422,27 +416,22 @@ def generate_lofi_track() -> tuple[np.ndarray, int]:
         (18, 0.5, 1.5, 69), (18, 2.5, 1.2, 67), (19, 0.0, 2.4, 64),
         (20, 0.5, 1.5, 69), (20, 2.5, 1.2, 72), (21, 0.0, 2.2, 74),
         (22, 0.5, 1.8, 72), (22, 2.5, 1.2, 69), (23, 0.0, 2.5, 67),
-        # Breather sigh (Bars 26-30)
-        (26, 1.0, 2.5, 72), (28, 1.0, 2.5, 69), (30, 0.5, 2.8, 67),
+        # Breather sigh (Bars 25-30)
+        (25, 1.5, 2.2, 72), (27, 1.0, 2.5, 69), (29, 1.0, 2.5, 67), (30, 1.0, 2.8, 64),
     ]
     for b_num, beat_num, d_beats, m_midi in melody_notes:
         n_idx = int(round((b_num * 4.0 + beat_num) * beat_dur * sr))
-        m_wave = synth_felt_piano_note(m_midi, d_beats * beat_dur, sr, amp=0.11, decay_tau=1.20)
-        pan = 0.50 + 0.22 * math.sin(b_num * 0.9)
+        m_wave = synth_felt_piano_note(m_midi, d_beats * beat_dur, sr, amp=0.105, decay_tau=1.35)
+        pan = 0.50 + 0.20 * math.sin(b_num * 0.9)
         add_circular_note(mel_l, mel_r, n_idx, m_wave, m_wave, 1.0 - pan, pan)
 
-    del_l, del_r = apply_circular_echo(mel_l, mel_r, delay_sec=0.75 * beat_dur, feedback=0.35, wet=0.32, damp_hz=1700.0, sr=sr)
+    del_l, del_r = apply_circular_echo(mel_l, mel_r, delay_sec=0.75 * beat_dur, feedback=0.35, wet=0.30, damp_hz=1750.0, sr=sr)
     left += mel_l + del_l
     right += mel_r + del_r
 
-    # Subtle vinyl ambiance floor (-52 dB pink warmth, zero static hiss)
-    vinyl = fft_band_filter(pink_noise(loop_samples, rng, sr), sr, hp_hz=280.0, lp_hz=1600.0, slope=2.0) * 0.0009
-    left += vinyl
-    right += np.roll(vinyl, int(0.013 * sr))
-
-    # Clean noise-free Schroeder Velvet Hall Reverb & Chill Mastering
-    rev_l, rev_r = apply_schroeder_hall_reverb(left, right, rt60_sec=1.35, damp_hz=2500.0, wet_mix=0.20, sr=sr)
-    return master_calm_stereo(np.vstack([rev_l, rev_r]), target_rms_db=-22.0, lp_cutoff=4800.0, sr=sr), sr
+    # Clean noise-free Schroeder Velvet Hall Reverb & Chill Mastering (ZERO vinyl hiss!)
+    rev_l, rev_r = apply_schroeder_hall_reverb(left, right, rt60_sec=1.55, damp_hz=2550.0, wet_mix=0.22, sr=sr)
+    return master_calm_stereo(np.vstack([rev_l, rev_r]), target_rms_db=-22.5, lp_cutoff=4800.0, sr=sr), sr
 
 
 # ==============================================================================
@@ -576,11 +565,14 @@ def export_audio_to_ogg(stereo_data: np.ndarray, sr: int, base_filename: str) ->
 
 
 if __name__ == "__main__":
-    print("Rendering float64 Studio-Clean 'Warehouse Chill'...")
+    import sys
+    lofi_only = "--lofi-only" in sys.argv
+    print("Rendering Ultra-Clean Chill 'Warehouse Chill'...")
     lofi_audio, sr = generate_lofi_track()
     export_audio_to_ogg(lofi_audio, sr, "bgm_lofi_shift")
 
-    print("Rendering float64 Studio-Clean 'Industrial Pulse'...")
-    ind_audio, sr = generate_industrial_track()
-    export_audio_to_ogg(ind_audio, sr, "bgm_industrial_pulse")
+    if not lofi_only:
+        print("Rendering float64 Studio-Clean 'Industrial Pulse'...")
+        ind_audio, sr = generate_industrial_track()
+        export_audio_to_ogg(ind_audio, sr, "bgm_industrial_pulse")
     print("Done!")
