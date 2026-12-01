@@ -128,8 +128,11 @@ var achievement_mgr: Node = null
 
 var current_locker_tab: String = "outfits"
 var current_level_pulse_tw: Tween = null
-var _logo_tw: Tween = null
-var _subtitle_tw: Tween = null
+var _logo_anim_active: bool = false
+var _logo_anim_time: float = 0.0
+var _logo_rect: TextureRect = null
+var _subtitle_label: Label = null
+const LOGO_ANIM_PERIOD: float = 3.6
 var _star_vault_tw: Tween = null
 var _vault_toast_tw: Tween = null
 var daily_shift_btn: Button = null
@@ -391,31 +394,72 @@ func _exit_tree() -> void:
 		_vault_toast_tw = null
 
 
+func _ensure_logo_refs() -> void:
+	if _logo_rect == null:
+		_logo_rect = find_child("LogoRect", true, false) as TextureRect
+	if _subtitle_label == null:
+		_subtitle_label = find_child("GameSubtitle", true, false) as Label
+
+
+func _sync_logo_pivot() -> void:
+	_ensure_logo_refs()
+	if _logo_rect != null:
+		_logo_rect.pivot_offset = _logo_rect.size * 0.5 if _logo_rect.size != Vector2.ZERO else Vector2(150.0, 84.0)
+
+
+func _apply_logo_anim_pose() -> void:
+	_ensure_logo_refs()
+	var ramp: float = 0.0
+	var phase: float = 0.0
+	if _logo_anim_time > 0.0:
+		ramp = clampf(_logo_anim_time / 0.55, 0.0, 1.0)
+		ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+		phase = _logo_anim_time * (TAU / LOGO_ANIM_PERIOD)
+
+	if _logo_rect != null:
+		_logo_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_sync_logo_pivot()
+		var logo_mat: ShaderMaterial = _logo_rect.material as ShaderMaterial
+		if logo_mat != null:
+			logo_mat.set_shader_parameter("sheen_time", _logo_anim_time)
+		_logo_rect.position = Vector2.ZERO
+		if _logo_anim_time <= 0.0:
+			_logo_rect.scale = Vector2.ONE
+		else:
+			var breathe: float = 1.0 + 0.022 * (0.5 - 0.5 * cos(phase)) * ramp
+			_logo_rect.scale = Vector2(breathe, breathe)
+
+	if _subtitle_label != null:
+		_subtitle_label.modulate.a = 1.0 if _logo_anim_time <= 0.0 else lerpf(1.0, 0.85 + 0.15 * (0.5 + 0.5 * cos(phase)), ramp)
+
+
+func _step_ambient_logo_animation(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	_logo_anim_time = fmod(_logo_anim_time + delta, LOGO_ANIM_PERIOD * 1000.0)
+	_apply_logo_anim_pose()
+
+
 func _start_ambient_logo_tweens() -> void:
-	_stop_ambient_logo_tweens()
+	_ensure_logo_refs()
+	if _logo_rect != null:
+		_logo_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_sync_logo_pivot()
+		if not _logo_rect.resized.is_connected(_sync_logo_pivot):
+			_logo_rect.resized.connect(_sync_logo_pivot)
 	if DisplayServer.get_name() == "headless":
 		return
-	var logo: TextureRect = find_child("LogoRect", true, false) as TextureRect
-	if logo != null and logo.is_inside_tree():
-		logo.pivot_offset = Vector2(150, 84)
-		_logo_tw = logo.create_tween().set_loops()
-		_logo_tw.tween_property(logo, "scale", Vector2(1.03, 1.03), 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		_logo_tw.tween_property(logo, "scale", Vector2(1.0, 1.0), 1.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-
-	var subtitle: Label = find_child("GameSubtitle", true, false) as Label
-	if subtitle != null and subtitle.is_inside_tree():
-		_subtitle_tw = subtitle.create_tween().set_loops()
-		_subtitle_tw.tween_property(subtitle, "modulate:a", 0.72, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		_subtitle_tw.tween_property(subtitle, "modulate:a", 1.0, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if _logo_anim_active:
+		return
+	_logo_anim_active = true
+	_logo_anim_time = 0.0
+	_apply_logo_anim_pose()
 
 
 func _stop_ambient_logo_tweens() -> void:
-	if _logo_tw != null and _logo_tw.is_valid():
-		_logo_tw.kill()
-	_logo_tw = null
-	if _subtitle_tw != null and _subtitle_tw.is_valid():
-		_subtitle_tw.kill()
-	_subtitle_tw = null
+	_logo_anim_active = false
+	_logo_anim_time = 0.0
+	_apply_logo_anim_pose()
 
 
 func _handle_menu_back_request() -> bool:
@@ -853,6 +897,8 @@ func _on_equip_crate_skin(skin_id: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if _logo_anim_active and main_view != null and main_view.visible:
+		_step_ambient_logo_animation(delta)
 	if locker_modal != null and locker_modal.visible:
 		_preview_anim_time += delta
 		_preview_dir_timer += delta

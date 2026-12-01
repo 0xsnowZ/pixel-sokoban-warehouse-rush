@@ -29,6 +29,7 @@ func _init() -> void:
 	run_suite("Warehouse Achievements Modal", test_achievements_modal)
 	run_suite("Breakout Hit Engine: Daily Shift & Star Vault Modals", test_breakout_hit_menu_features)
 	run_suite("Touch & Hold Drag Scrolling on Buttons", test_touch_scroll_drag_and_hold)
+	run_suite("Smooth Mipmapped Logo Animation", test_smooth_logo_animation)
 
 	_cleanup_test_file()
 
@@ -605,4 +606,48 @@ func test_touch_scroll_drag_and_hold() -> void:
 	assert_true(menu._is_any_scroll_dragging(), "Menu reports dragging in locker")
 
 	menu._hide_locker()
+	menu.queue_free()
+
+
+func test_smooth_logo_animation() -> void:
+	var menu: Control = create_test_menu()
+	var anchor: Control = menu.find_child("LogoAnchor", true, false) as Control
+	var logo: TextureRect = menu.find_child("LogoRect", true, false) as TextureRect
+	var subtitle: Label = menu.find_child("GameSubtitle", true, false) as Label
+
+	assert_true(anchor != null and logo != null and logo.get_parent() == anchor, "LogoRect is isolated inside LogoAnchor outside VBoxContainer sorting")
+	assert_equal(logo.texture_filter, CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "LogoRect uses trilinear mipmap filtering to prevent shimmer")
+	assert_true(logo.material is ShaderMaterial, "LogoRect uses ShaderMaterial for metallic gold sheen")
+	var logo_mat: ShaderMaterial = logo.material as ShaderMaterial
+	assert_true(logo_mat != null and logo_mat.shader != null and "logo_gold_sheen.gdshader" in logo_mat.shader.resource_path, "LogoRect ShaderMaterial loads logo_gold_sheen.gdshader")
+
+	var import_txt: String = FileAccess.get_file_as_string("res://assets/logo.png.import")
+	assert_true("mipmaps/generate=true" in import_txt, "logo.png.import generates mipmaps for smooth downscaling")
+
+	# Verify rest state and continuous smooth progression at 60 FPS steps
+	menu._stop_ambient_logo_tweens()
+	assert_equal(logo.position, Vector2.ZERO, "Logo resets position cleanly at rest")
+	assert_equal(logo.scale, Vector2.ONE, "Logo resets scale cleanly at rest")
+	assert_equal(subtitle.modulate.a, 1.0, "Subtitle resets opacity cleanly at rest")
+
+	var dt: float = 1.0 / 60.0
+	var max_dscale: float = 0.0
+	var max_scale: float = 1.0
+	var prev_scale: float = logo.scale.x
+	for i in range(int(menu.LOGO_ANIM_PERIOD * 60)):
+		menu._step_ambient_logo_animation(dt)
+		assert_equal(logo.position, Vector2.ZERO, "Logo stays stationary with zero vertical/horizontal shift")
+		max_dscale = maxf(max_dscale, absf(logo.scale.x - prev_scale))
+		max_scale = maxf(max_scale, logo.scale.x)
+		prev_scale = logo.scale.x
+		assert_true(logo.scale.x >= 1.0 and logo.scale.x <= 1.0221, "Logo breathe scale stays gently within [1.0, 1.022]")
+		assert_true(subtitle.modulate.a >= 0.849 and subtitle.modulate.a <= 1.001, "Subtitle alpha breathes smoothly within [0.85, 1.0]")
+
+	assert_true(max_scale > 1.02, "Logo noticeably grows slightly at peak (got %.4f)" % max_scale)
+	assert_true(max_dscale > 0.0 and max_dscale < 0.001, "Logo frame-to-frame scale delta is ultra-smooth (max %.5f/frame)" % max_dscale)
+
+	menu._stop_ambient_logo_tweens()
+	assert_equal(logo.position, Vector2.ZERO, "Stopping animation cleanly restores LogoRect position to zero")
+	assert_equal(logo.scale, Vector2.ONE, "Stopping animation cleanly restores LogoRect scale to 1.0")
+	assert_equal(float(logo_mat.get_shader_parameter("sheen_time")), 0.0, "Stopping animation resets sheen_time cleanly")
 	menu.queue_free()

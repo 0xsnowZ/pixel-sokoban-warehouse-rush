@@ -1,14 +1,22 @@
-[gd_scene load_steps=6 format=3 uid="uid://pfg88sj4moc8"]
+[gd_scene load_steps=8 format=3 uid="uid://pfg88sj4moc8"]
 
 [ext_resource type="Script" path="res://scripts/main_menu.gd" id="1_menu"]
 [ext_resource type="Texture2D" path="res://assets/logo.png" id="2_logo"]
 [ext_resource type="Texture2D" path="res://assets/warehouse_bg.jpg" id="3_bg"]
 [ext_resource type="Shader" path="res://shaders/blur_backdrop.gdshader" id="4_blur_shader"]
+[ext_resource type="Shader" path="res://shaders/logo_gold_sheen.gdshader" id="5_logo_sheen"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_blur"]
 shader = ExtResource("4_blur_shader")
 shader_parameter/blur_amount = 3.4
 shader_parameter/tint_color = Color(0.015, 0.018, 0.028, 0.8)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_logo_sheen"]
+shader = ExtResource("5_logo_sheen")
+shader_parameter/sheen_time = 0.0
+shader_parameter/cycle_duration = 3.6
+shader_parameter/sheen_intensity = 0.44
+shader_parameter/sheen_tint = Color(1, 0.96, 0.8, 1)
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -105,10 +113,22 @@ size_flags_vertical = 3
 theme_override_constants/separation = 8
 alignment = 1
 
-[node name="LogoRect" type="TextureRect" parent="MainView/CenterStage"]
+[node name="LogoAnchor" type="Control" parent="MainView/CenterStage"]
 custom_minimum_size = Vector2(300, 168)
 layout_mode = 2
 size_flags_horizontal = 4
+mouse_filter = 2
+
+[node name="LogoRect" type="TextureRect" parent="MainView/CenterStage/LogoAnchor"]
+texture_filter = 4
+material = SubResource("ShaderMaterial_logo_sheen")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 texture = ExtResource("2_logo")
 expand_mode = 1
 stretch_mode = 5
