@@ -97,7 +97,7 @@ func _ready() -> void:
 
 	if is_music_enabled():
 		var initial_track: int = save_mgr.selected_bgm_track if save_mgr != null and "selected_bgm_track" in save_mgr else TRACK_LOFI
-		play_music(initial_track)
+		fade_in_music(initial_track, 1.5)
 
 
 func _create_player_pool() -> void:
@@ -309,13 +309,28 @@ func _smooth_volume_to(target_db: float, duration: float) -> void:
 		return
 	if _music_fade_tween != null and _music_fade_tween.is_valid():
 		_music_fade_tween.kill()
-	_music_fade_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_music_fade_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_music_fade_tween.tween_property(music_player, "volume_db", target_db, maxf(duration, 0.05))
 
 
 func switch_music_track(track_index: int) -> void:
 	var next_track: int = track_index % BGM_TRACKS.size()
-	play_music(next_track)
+	if not is_music_enabled() or music_player == null or not music_player.playing or not is_inside_tree() or DisplayServer.get_name() == "headless":
+		play_music(next_track)
+		return
+	current_bgm_track = next_track
+	if save_mgr != null and "selected_bgm_track" in save_mgr:
+		save_mgr.selected_bgm_track = next_track
+		if save_mgr.has_method("save_data"):
+			save_mgr.save_data()
+	if _music_fade_tween != null and _music_fade_tween.is_valid():
+		_music_fade_tween.kill()
+	_music_fade_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_music_fade_tween.tween_property(music_player, "volume_db", -52.0, 0.28)
+	_music_fade_tween.tween_callback(func():
+		if music_player != null and is_music_enabled():
+			fade_in_music(next_track, 0.65)
+	)
 
 
 func set_music_volume(linear_vol: float) -> void:
@@ -397,8 +412,8 @@ func _set_lpf_cutoff(target_hz: float, immediate: bool = false) -> void:
 	if immediate or DisplayServer.get_name() == "headless" or not is_inside_tree():
 		_music_lpf.cutoff_hz = target_hz
 	else:
-		_lpf_cutoff_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		_lpf_cutoff_tween.tween_property(_music_lpf, "cutoff_hz", target_hz, 0.45)
+		_lpf_cutoff_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_lpf_cutoff_tween.tween_property(_music_lpf, "cutoff_hz", target_hz, 0.75)
 
 
 func get_current_music_cutoff() -> float:

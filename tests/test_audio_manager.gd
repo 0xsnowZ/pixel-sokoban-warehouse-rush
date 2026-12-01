@@ -209,9 +209,17 @@ func test_bgm_system() -> void:
 	assert_true(audio_mgr.music_player != null, "Music player AudioStreamPlayer initialized")
 	assert_true(audio_mgr.music_player.bus in ["Music", "Master"], "Music player is routed to audio bus (got %s)" % audio_mgr.music_player.bus)
 
-	# 2. BGM Streams loaded
+	# 2. BGM Streams loaded & configured for seamless looping
 	assert_true(audio_mgr._bgm_streams.has(0), "Track 0 (Lo-Fi Warehouse Shift) stream is loaded")
 	assert_true(audio_mgr._bgm_streams.has(1), "Track 1 (Industrial Pulse) stream is loaded")
+	var stream0: AudioStream = audio_mgr._bgm_streams.get(0) as AudioStream
+	var stream1: AudioStream = audio_mgr._bgm_streams.get(1) as AudioStream
+	assert_true(stream0 != null and stream0.get_length() >= 100.0, "Track 0 has extended non-repetitive chill loop length >= 100s")
+	assert_true(stream1 != null and stream1.get_length() >= 100.0, "Track 1 has extended non-repetitive ambient loop length >= 100s")
+	if stream0 is AudioStreamOggVorbis:
+		assert_true((stream0 as AudioStreamOggVorbis).loop, "Track 0 Ogg stream looping is enabled")
+	if stream1 is AudioStreamOggVorbis:
+		assert_true((stream1 as AudioStreamOggVorbis).loop, "Track 1 Ogg stream looping is enabled")
 
 	# 3. Track naming
 	assert_equal(audio_mgr.get_track_name(0), "Warehouse Chill", "Track 0 reports Warehouse Chill")
